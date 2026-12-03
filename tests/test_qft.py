@@ -18,8 +18,19 @@ class TestQft(unittest.TestCase):
             decomp = ts.svdecomposition(max_rank=16, cutoff=0.0)
 
             exact = xp.asarray(dft(dim.size(), "sqrtn"))
-            train = ts.qft(dim, decomp)
+            train = ts.qft(dim, "ortho", decomp)
+            approx = train.to_tensor()
+            diff = abs(xp.sum((exact - approx) ** 2) / xp.sum(exact**2))
+            self.assertLess(diff, 1e-4)
 
+            exact = xp.asarray(dft(dim.size(), "n"))
+            train = ts.qft(dim, "forward", decomp)
+            approx = train.to_tensor()
+            diff = abs(xp.sum((exact - approx) ** 2) / xp.sum(exact**2))
+            self.assertLess(diff, 1e-4)
+
+            exact = xp.asarray(dft(dim.size(), None))
+            train = ts.qft(dim, "backward", decomp)
             approx = train.to_tensor()
             diff = abs(xp.sum((exact - approx) ** 2) / xp.sum(exact**2))
             self.assertLess(diff, 1e-4)
@@ -31,8 +42,19 @@ class TestQft(unittest.TestCase):
             decomp = ts.svdecomposition(max_rank=16, cutoff=0.0)
 
             exact = xp.conj(xp.asarray(dft(dim.size(), "sqrtn"))).T
-            train = ts.iqft(dim, decomp)
+            train = ts.iqft(dim, "ortho", decomp)
+            approx = train.to_tensor()
+            diff = abs(xp.sum((exact - approx) ** 2) / xp.sum(exact**2))
+            self.assertLess(diff, 1e-4)
 
+            exact = xp.conj(xp.asarray(dft(dim.size(), "n"))).T
+            train = ts.iqft(dim, "backward", decomp)
+            approx = train.to_tensor()
+            diff = abs(xp.sum((exact - approx) ** 2) / xp.sum(exact**2))
+            self.assertLess(diff, 1e-4)
+
+            exact = xp.conj(xp.asarray(dft(dim.size(), None))).T
+            train = ts.iqft(dim, "forward", decomp)
             approx = train.to_tensor()
             diff = abs(xp.sum((exact - approx) ** 2) / xp.sum(exact**2))
             self.assertLess(diff, 1e-4)
@@ -40,3 +62,4 @@ class TestQft(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

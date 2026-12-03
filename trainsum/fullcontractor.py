@@ -1,14 +1,9 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from types import NoneType
 from copy import deepcopy
 from typing import Sequence
 
 from .trainshape import TrainShape
 from .trainbase import TrainBase
-from .einsumequation import EinsumEquation
 from .einsumcontraction import EinsumContraction
 from .contractor import ArrayContractor, OptimizeKind
 from .utils import check_operand_shapes, get_shapes, namespace_of_trains, shape_map
@@ -23,13 +18,13 @@ class FullContractor:
     def __init__(
         self, contr: EinsumContraction, optimizer: OptimizeKind = "greedy"
     ) -> None:
-        if contr.result_shape is not None:
+        if contr.equation.result != "":
             raise ValueError("FullContractor can only be used for full contractions.")
 
         self.optimizer = deepcopy(optimizer)
-        self._contr = self._get_contr(contr)
+        self._contr = deepcopy(contr)
 
-    def __call__(self, *ops: TrainBase, expr: bool = False) -> float | complex:
+    def __call__(self, *ops: TrainBase, expr: bool = False) -> TrainBase:
         shapes = get_shapes(*ops)
         if expr or self._inp is None:
             self.calc_expressions(*shapes)
@@ -53,21 +48,15 @@ class FullContractor:
             exprs.append(expr)
         return exprs
 
-    def _contract(self, *ops: TrainBase) -> float | complex:
+    def _contract(self, *ops: TrainBase) -> TrainBase:
         if self._expr is None or self._inp is None:
             raise RuntimeError("Expression or input cannot be None here.")
         xp = namespace_of_trains(*ops)
+        for op in ops:
+            op.normalize(0)
         tmp = xp.ones(1)
         for lcontr, expr in zip(self._contr, self._expr):
             tns = lcontr.get_data(*ops, idx_map=self._inp.idx_map)
             tmp = expr(tmp, *tns)
-
-        if xp.isdtype(tmp.dtype, "complex floating"):
-            return complex(tmp[0])
-        return float(tmp[0])
-
-    def _get_contr(self, contr: EinsumContraction) -> EinsumContraction:
-        res = "".join(set(char for op in contr.equation.operands for char in op))
-        eq = ",".join(str(op) for op in contr.equation.operands) + f"->{res}"
-        neq = EinsumEquation(eq, *contr.operand_shapes)
-        return EinsumContraction(neq)
+        tmp = xp.reshape(tmp, (1, 1, 1))
+        return TrainBase(self._contr.result_shape, [tmp])

@@ -1,9 +1,6 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
-from typing import Callable, Generator, Sequence
+from typing import Generator, Sequence
 from copy import deepcopy
+from sys import maxsize
 
 from .backend import ArrayLike
 from .localrange import LocalRange
@@ -13,9 +10,10 @@ from .einsumcontraction import EinsumContraction
 from .sweepingstrategy import SweepingStrategy
 from .contractor import OptimizeKind, DEFAULT_OPTIMIZER
 from .einsumequation import EinsumEquation
-from .linearmapgenerator import LinearMapGenerator
-from .explicit_linearmapgenerator import ExplicitLinearMapGenerator
+from .rectangularmapgenerator import RectangularMapGenerator
 from .generatorcallabletype import GeneratorCallableType
+from .utils import einsum_shapes, arrays_to_train
+from .implicitmatrix import ImplicitMatrix
 
 
 class LinearMap[T: ArrayLike]:
@@ -30,18 +28,22 @@ class LinearMap[T: ArrayLike]:
     def __init__(
         self,
         eq: str,
-        *ops: TrainShape | TrainBase[T],
+        *ops: TrainShape | T | TrainBase[T],
         optimizer: OptimizeKind = DEFAULT_OPTIMIZER,
         explicit: bool = False,
     ) -> None:
         self.optimizer = deepcopy(optimizer)
         self._explicit = explicit
-        self._ops, self._map_gen = self._get_map_gen(eq, *ops)
+        nops = self._convert_ops(eq, *ops)
+        self._ops, self._map_gen = self._get_map_gen(eq, *nops)
 
     def __call__(
-        self, guess: TrainBase[T], expr: bool = False
-    ) -> Generator[Callable[[T], T], tuple[LocalRange, GeneratorCallableType]]:
-        return self._map_gen(*self._ops, guess, expr=expr)
+        self, left: TrainBase[T], guess: TrainBase[T], expr: bool = False
+    ) -> Generator[
+        ImplicitMatrix[T],
+        tuple[LocalRange, LocalRange, GeneratorCallableType],
+    ]:
+        return self._map_gen(left, *self._ops, guess, expr=expr)
 
     def calc_expressions(
         self, strat: SweepingStrategy, guess: TrainShape | TrainBase
@@ -53,7 +55,7 @@ class LinearMap[T: ArrayLike]:
 
     def _get_map_gen(
         self, eq: str, *ops: TrainShape | TrainBase[T]
-    ) -> tuple[Sequence[TrainBase], LinearMapGenerator | ExplicitLinearMapGenerator]:
+    ) -> tuple[Sequence[TrainBase], RectangularMapGenerator]:
         idx = self._ref_idx(*ops)
         ops_, guess = self._split_ops(idx, *ops)
 
@@ -64,11 +66,13 @@ class LinearMap[T: ArrayLike]:
 
         einsum_eq = EinsumEquation(eq, *[op.shape for op in ops_], guess)
         contr = EinsumContraction(einsum_eq)
-        if self._explicit:
-            return ops_, ExplicitLinearMapGenerator(contr, idx, optimizer=self.optimizer)
-        else:
-            return ops_, LinearMapGenerator(contr, idx, optimizer=self.optimizer)
-
+        target = len(ops_)
+        return ops_, RectangularMapGenerator(
+            contr,
+            target,
+            optimizer=self.optimizer,
+            dense_middle_max_bytes=maxsize if self._explicit else 0,
+        )
 
     def _split_ops(
         self, idx: int, *ops: TrainShape | TrainBase
@@ -86,3 +90,14 @@ class LinearMap[T: ArrayLike]:
         if idx == -1 or sum(isinstance(op, TrainShape) for op in ops) != 1:
             raise ValueError("One of the operands must be a TrainShape.")
         return idx
+
+    def _convert_ops(self, equation: str, *ops: TrainShape | T | TrainBase[T]) -> list[TrainBase[T] | TrainShape]:
+        shapes = [op if isinstance(op, TrainShape) else op.shape for op in ops]
+        shapes = einsum_shapes(equation, *shapes)
+        ops_ = []
+        for shape, op in zip(shapes, ops):
+            if isinstance(op, (TrainShape, TrainBase)):
+                ops_.append(op)
+            else:
+                ops_.append(arrays_to_train(op, shape))
+        return ops_

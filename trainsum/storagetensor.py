@@ -1,11 +1,7 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Sequence
 from types import EllipsisType
 
-from .backend import Device, DType, ArrayLike, shape
+from .backend import Device, DType, ArrayLike, namespace_of_arrays, shape
 
 
 class StorageTensor[T: ArrayLike]:
@@ -51,9 +47,19 @@ class StorageTensor[T: ArrayLike]:
         return self._data.device
 
     def add_to_dim(self, dim: int, size: int) -> None:
-        size = self._shape[dim] + size
+        current_shape = list(self._view.shape)
+        size = current_shape[dim] + size
+        current_shape[dim] = size
         if size > shape(self._data)[dim]:
-            raise ValueError("Exceeding maximum size")
-        self._shape[dim] = size
-        self._cut[dim] = slice(0, size)
+            xp = namespace_of_arrays(self._data)
+            nshape = [
+                max(capacity, required)
+                for capacity, required in zip(shape(self._data), current_shape)
+            ]
+            ndata = xp.zeros(nshape, dtype=self._data.dtype, device=self._data.device)
+            old_cut = tuple(slice(0, length) for length in self._view.shape)
+            ndata[*old_cut] = self._view
+            self._data = ndata
+        self._shape = current_shape
+        self._cut = [slice(0, length) for length in current_shape]
         self._view = self._data[*self._cut]

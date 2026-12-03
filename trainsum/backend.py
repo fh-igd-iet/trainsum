@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from math import prod
 from typing import Any
 import array_api_compat as api

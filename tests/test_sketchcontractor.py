@@ -5,6 +5,7 @@ from statistics import median
 from string import ascii_lowercase
 from timeit import repeat as timeit_repeat
 
+from typing import Literal
 import numpy as np
 from utils import backends
 
@@ -15,7 +16,7 @@ from trainsum.trainsum import Direction
 class TestSketchContractor(unittest.TestCase):
     def setUp(self) -> None:
         self.trainsum = [TrainSum(backend) for backend in backends]
-        self.modes = ["interleaved", "block"]
+        self.modes = ("interleaved", "block")
 
     def polyval(
         self,
@@ -23,7 +24,7 @@ class TestSketchContractor(unittest.TestCase):
         ndims: int,
         dim: int = 2**8,
         dims=None,
-        mode: str = "interleaved",
+        mode: Literal["block", "interleaved"] = "interleaved",
         shape=None,
     ):
         if dims is None and shape is None:
@@ -48,7 +49,7 @@ class TestSketchContractor(unittest.TestCase):
             res = ts.einsum(eq, *trains, full)
         return res
 
-    def case1_operands(self, ts: TrainSum, mode: str):
+    def case1_operands(self, ts: TrainSum, mode: Literal["block", "interleaved"]):
         poly1 = self.polyval(ts, 1, dim=2**10, mode=mode)
         poly2 = self.polyval(ts, 1, dim=2**10, mode=mode)
         poly3 = self.polyval(ts, 1, dim=2**10, mode=mode)
@@ -66,14 +67,14 @@ class TestSketchContractor(unittest.TestCase):
         op3.extend(poly3)
         return op1, op2, op3, poly3
 
-    def irregular_matvec_operands(self, ts: TrainSum, mode: str):
+    def irregular_matvec_operands(self, ts: TrainSum, mode: Literal["block", "interleaved"]):
         dim_out = ts.dimension(2**8 - 1)
         dim_in = ts.dimension(2**10)
         mat = ts.shift((dim_out, dim_in), 2)
         vec = self.polyval(ts, 1, dims=[dim_in], mode=mode)
         return mat, vec
 
-    def triple_matvec_operands(self, ts: TrainSum, mode: str):
+    def triple_matvec_operands(self, ts: TrainSum, mode: Literal["block", "interleaved"]):
         d = 10
         dim_out = ts.dimension(2 ** (d - 2))
         dim_mid = ts.dimension(2 ** (d - 1))
@@ -85,7 +86,7 @@ class TestSketchContractor(unittest.TestCase):
         x = self.polyval(ts, 1, dims=[dim_in], mode=mode)
         return A, B, x
 
-    def higher_order_operands(self, ts: TrainSum, mode: str):
+    def higher_order_operands(self, ts: TrainSum, mode: Literal["block", "interleaved"]):
         dim_a = ts.dimension(2**3)
         dim_b = ts.dimension(2**4)
         dim_c = ts.dimension(2**5)
@@ -152,11 +153,10 @@ class TestSketchContractor(unittest.TestCase):
         direction=Direction.TO_RIGHT,
     ):
         with ts.sketching(
-            sketch_stack_size=4,
-            sketch_rank=4,
-            sketch_seed=0,
-            sketch_random_distribution="uniform",
-            sketch_mode="flattened",
+            stack_size=1,
+            rank=4,
+            seed=0,
+            distribution="uniform",
             direction=direction,
         ):
             return ts.einsum_expression(
@@ -172,11 +172,10 @@ class TestSketchContractor(unittest.TestCase):
         direction=Direction.TO_RIGHT,
     ):
         with ts.sketching(
-            sketch_stack_size=4,
-            sketch_rank=4,
-            sketch_seed=0,
-            sketch_random_distribution="uniform",
-            sketch_mode="flattened",
+            stack_size=1,
+            rank=4,
+            seed=0,
+            distribution="uniform",
             direction=direction,
         ):
             return ts.einsum(equation, *ops, result_shape=result_shape)

@@ -1,0 +1,18 @@
+FROM archlinux:latest
+
+RUN pacman -Syu --noconfirm python python-pip shadow \
+    && pacman -Scc --noconfirm
+
+RUN useradd --create-home --uid 1000 --user-group --shell /bin/bash app
+
+USER app
+WORKDIR /home/app
+RUN python -m venv /home/app/.pyenv
+ENV PATH="/home/app/.pyenv/bin:${PATH}"
+
+RUN python -m pip install --no-cache-dir numpy scipy h5py pulp highspy \
+        threadpoolctl array_api_compat jupyterlite-pyodide-kernel[lock] jupyter-server\
+    && python -m pip install --no-cache-dir \
+        --extra-index-url https://download.pytorch.org/whl/cpu \
+        "torch==2.9.1+cpu"
+

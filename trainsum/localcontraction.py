@@ -1,12 +1,8 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from copy import deepcopy
 from typing import Sequence
 from dataclasses import dataclass, field
 
-from .backend import ArrayLike
+from .backend import ArrayLike, namespace_of_arrays
 from .operandstring import OperandString
 from .trainshape import TrainShape
 from .trainbase import TrainBase
@@ -29,14 +25,18 @@ class LocalContraction:
         object.__setattr__(self, "result", res_str)
 
     def get_data[T: ArrayLike](
-        self, *trains: TrainBase[T], idx_map: dict[int, int] = {}
+        self, *trains: TrainBase[T], idx_map: dict[int, int] = {},
+        conjugate: Sequence[int] = (),
     ) -> Sequence[T]:
         """Get the data arrays for the operands involved in this contraction."""
         out = []
         for op_idx, core_idx in zip(self.train_idxs, self.core_idxs):
             if op_idx in idx_map:
                 idx = idx_map[op_idx]
-                out.append(trains[idx].data[core_idx])
+                data = trains[idx].data[core_idx]
+                if op_idx in conjugate:
+                    data = namespace_of_arrays(data).conj(data)
+                out.append(data)
         return out
 
     def get_shapes(self, *ops: TrainShape | TrainBase) -> Sequence[Sequence[int]]:

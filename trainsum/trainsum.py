@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 # Don't sort imports:
 # ruff: noqa: I001
 
@@ -33,15 +29,18 @@ from .eighsolver import EigHSolver
 from .backend import ArrayNamespace
 
 from .digit import Digit
+from .point import point as _point
+from .region import region as _region
 from .full import full as _full
+from .rand import rand as _rand
 from .exponential import exp as _exp
 from .polyval import polyval as _polyval
 from .trigonometric import sin as _sin, cos as _cos
 from .toeplitz import toeplitz as _toeplitz
-from .convolution import convolve as _convolve
+from .convolution import convolution_operator as _convolution_operator
 from .shift import shift as _shift
 from .slice import slice_operator as _slice_operator, slice_vector as _slice_vector
-from .discrete_fourier_transform import (
+from .qft import (
     qft as _qft,
     iqft as _iqft,
     qftshift as _qftshift,
@@ -55,15 +54,21 @@ from .io import read as _read
 
 from .linearmap import LinearMap as _LinearMap
 from .lanczos import Lanczos
+from .davidson import Davidson
 from .eigsolver import EigSolver as _EigSolver
+from .generalizedeigsolver import GeneralizedEigSolver as _GeneralizedEigSolver
 from .localrange import LocalRange
 from .localeigsolver import LocalEigSolver, LocalEigSolverResult
+from .localgeneralizedeigsolver import LocalGeneralizedEigSolver, LocalGeneralizedEigSolverResult
 
 from .gmres import GMRES
+from .cg import CG
+from .lsqr import LSQR
 from .linsolver import LinSolver as _LinSolver
 from .amensolver import AMEnSolver as _AMEnSolver
 from .locallinsolver import LocalLinSolver, LocalLinSolverResult
 
+from .parallel_crossinterpolation import ParallelCrossInterpolation
 from .add import add
 from .einsum import einsum as _einsum
 from .einsum import EinsumExpression as _EinsumExpression
@@ -86,10 +91,21 @@ from .options import (
 from .qrdecomposition import QRDecomposition
 
 from .binarytrain import binary_train as _binary_train
-from .integerequation import IntegerEquation, PulpSolver, PulpStandardSolver
+from .integerequation import IntegerEquation
+from .milpsolver import Solver, StandardSolver, StandardSolverArgs
 from .linearintegerequation import LinearIntegerEquation
 from .moduleintegerequation import ModuloIntegerEquation
 from .rangeintegerequation import RangeIntegerEquation
+
+
+def _get_bases(*ops) -> Sequence:
+    ops_ = []
+    for op in ops:
+        if isinstance(op, TensorTrain):
+            ops_.append(op._base)
+        else:
+            ops_.append(op)
+    return ops_
 
 
 class LinearMap[NDArray: ArrayLike]:
@@ -103,11 +119,11 @@ class LinearMap[NDArray: ArrayLike]:
     def __init__(
         self,
         eq: str,
-        *ops: TrainShape | TensorTrain[NDArray],
+        *ops: TrainShape | NDArray | TensorTrain[NDArray],
         optimizer: OptimizeKind = DEFAULT_OPTIMIZER,
         explicit: bool = False,
     ) -> None:
-        ops_ = [op._base if isinstance(op, TensorTrain) else op for op in ops]
+        ops_ = _get_bases(*ops)
         self._map = _LinearMap(eq, *ops_, optimizer=optimizer, explicit=explicit)
 
 
@@ -193,6 +209,91 @@ the decomposition is used to recover the single cores, thereby defining the rank
         res = self._solver(guess._base, base_states, expr=True, callback=callback)
         return TensorTrain(res, copy_data=False)
 
+@dataclass(init=False)
+class GeneralizedEigSolver[NDArray: ArrayLike, T: LocalGeneralizedEigSolverResult]:
+    """
+    Variational eigenvalue solver for quantics tensor trains. The eigenvalue equation is\
+defined by the provided linear maps. The DMRG algotihm is using the canonical format\
+of tensor trains to map the global eigenvalue problem to a sequence of local problems,\
+which are solved by the provided local solver. If the sweeping strategy has ncores>=2\
+the decomposition is used to recover the single cores, thereby defining the rank.
+    """
+
+    @property
+    def solver(self) -> LocalGeneralizedEigSolver[T]:
+        """Iterative eigenvalue solver for the local problems."""
+        return self._solver.solver
+
+    @solver.setter
+    def solver(self, value: LocalGeneralizedEigSolver[T]) -> None:
+        self._solver.solver = value
+
+    @property
+    def decomposition(self) -> MatrixDecomposition:
+        """Matrix decomposition for recovering single cores in multi-core sweeping strategies."""
+        return self._solver.decomposition
+
+    @decomposition.setter
+    def decomposition(self, value: MatrixDecomposition) -> None:
+        self._solver.decomposition = value
+
+    @property
+    def strategy(self) -> SweepingStrategy:
+        """Sweeping strategy defining the order of the local problems and the number of cores to be optimized simultaneously."""
+        return self._solver.strategy
+
+    @strategy.setter
+    def strategy(self, value: SweepingStrategy) -> None:
+        self._solver.strategy = value
+
+    @property
+    def eps(self) -> float:
+        """Convergence criterion."""
+        return self._solver.eps
+
+    @eps.setter
+    def eps(self, value: float) -> None:
+        self._solver.eps = value
+
+    _solver: _GeneralizedEigSolver
+
+    def __init__(
+        self,
+        left_maps: Sequence[LinearMap[NDArray]],
+        right_maps: Sequence[LinearMap[NDArray]],
+        eps: float,
+        solver: LocalGeneralizedEigSolver[T],
+        decomposition: MatrixDecomposition,
+        strategy: SweepingStrategy,
+        optimizer: OptimizeKind,
+    ) -> None:
+        self._solver = _GeneralizedEigSolver(
+            solver,
+            [m._map for m in left_maps],
+            [m._map for m in right_maps],
+            decomposition=decomposition,
+            strategy=strategy,
+            optimizer=optimizer,
+            eps=eps,
+        )
+
+    def __call__(
+        self,
+        guess: TensorTrain[NDArray],
+        states: Sequence[TensorTrain[NDArray]] = [],
+        callback: Optional[Callable[[LocalRange, T], bool]] = None,
+    ) -> TensorTrain[NDArray]:
+        """
+        Start with the sweeping DMRG algorithm to solve eigenvalues with an initial guess.
+        The solution will be orthogonal to the provided states. The callback is called after
+        each local problem is solved and can be used to monitor the convergence of the algorithm.
+        Returning True from the callback will stop the algorithm.
+        """
+        base_states = [state._base for state in states]
+        res = self._solver(guess._base, base_states, expr=True, callback=callback)
+        return TensorTrain(res, copy_data=False)
+
+
 
 @dataclass(init=False)
 class LinSolver[NDArray: ArrayLike, T: LocalLinSolverResult]:
@@ -252,6 +353,7 @@ class LinSolver[NDArray: ArrayLike, T: LocalLinSolverResult]:
         decomposition,
         strategy: SweepingStrategy,
         optimizer: OptimizeKind,
+        random: Optional[tuple[Literal["uniform", "normal"], int]] = None,
     ) -> None:
         if method == "dmrg":
             self._solver = _LinSolver(
@@ -261,8 +363,13 @@ class LinSolver[NDArray: ArrayLike, T: LocalLinSolverResult]:
                 decomposition=decomposition,
                 strategy=strategy,
                 optimizer=optimizer,
+                random=random,
             )
         else:
+            if random is not None:
+                raise ValueError(
+                    "AMEnSolver does not support randomization. Use method='dmrg' instead."
+                )
             self._solver = _AMEnSolver(
                 solver,
                 rhs._base,
@@ -294,14 +401,11 @@ class EinsumExpression:
     def __init__(self, expr: Callable) -> None:
         self._expr = expr
 
-    def __call__[T: TensorTrain](self, *ops: T) -> float | T:
+    def __call__[T: TensorTrain](self, *ops: T) -> T:
         """Evaluate the einsum expression with the provided tensor trains as operands."""
-        base = self._expr(*[op._base for op in ops])
-        if isinstance(base, float):
-            return base
-        elif isinstance(base, TrainBase):
-            return type(ops[0])(base, copy_data=False)
-        raise RuntimeError("Unexpected return type from einsum expression.")
+        ops_ = _get_bases(*ops)
+        base = self._expr(*ops_)
+        return type(ops[0])(base, copy_data=False)
 
 
 class EvaluateExpression:
@@ -314,7 +418,8 @@ class EvaluateExpression:
 
     def __call__[T: Any](self, idxs: T, *ops: TensorTrain[T]) -> T:
         """Evaluate the einsum expression with the provided tensor trains as operands."""
-        base = self._expr(idxs, *[op._base for op in ops])
+        ops_ = _get_bases(*ops)
+        base = self._expr(idxs, *ops_)
         return base
 
 
@@ -378,13 +483,13 @@ class TrainSum[NDArray: Any]:
     @overload
     def trainshape(
         self,
-        *dims: int | Dimension,
+        *dims: int | Sequence[int] | Dimension,
         mode: Literal["full", "block", "interleaved", "interleaved_rear"] = "block",
     ) -> TrainShape: ...
     # implementation
     def trainshape(
         self,
-        *dims: int | Dimension,
+        *dims: int | Sequence[int] | Dimension,
         mode: Literal["full", "block", "interleaved", "interleaved_rear"] = "block",
         digits: Optional[Sequence[Digits]] = None,
     ) -> TrainShape:
@@ -394,12 +499,12 @@ class TrainSum[NDArray: Any]:
         return _trainshape(*dims, mode=mode, digits=digits)  # type: ignore
 
     def svdecomposition(
-        self, max_rank: int, cutoff: float = 1e-10
+            self, max_rank: int, cutoff: float = 1e-10, relative: bool = False
     ) -> SVDecomposition[NDArray]:
         """
         Singular value decomposition for matrices.
         """
-        return SVDecomposition(max_rank=max_rank, cutoff=cutoff)
+        return SVDecomposition(max_rank=max_rank, cutoff=cutoff, relative=relative)
 
     def rand_svdecomposition(
         self, max_rank: int
@@ -416,14 +521,41 @@ class TrainSum[NDArray: Any]:
         """
         return QRDecomposition()
 
-    def sweeping_strategy(self, ncores: int, nsweeps: int) -> SweepingStrategy:
+    def sweeping_strategy(
+        self,
+        ncores: int,
+        nsweeps: int,
+        mode: Literal["connected", "interleaved", "random", "switch"] = "connected",
+    ) -> SweepingStrategy:
         """
         Strategy for sweeping through a tensor train.
         """
-        return SweepingStrategy(ncores=ncores, nsweeps=nsweeps)
+        return SweepingStrategy(ncores=ncores, nsweeps=nsweeps, mode=mode)
 
     # -------------------------------------------------------------------------------------------------
     # construction wrapper
+
+    def point(self, shape: TrainShape, idxs: NDArray, inverse: bool = False) -> TensorTrain[NDArray]:
+        """
+        Construct the indicator tensor for one point.
+
+        ``idxs`` contains one zero-based index for each dimension in ``shape``.
+        The resulting tensor is one at that point and zero elsewhere. If
+        ``inverse`` is true, it is one everywhere except at that point.
+        """
+        return TensorTrain(_point(self.namespace, shape, idxs, inverse), copy_data=False)
+
+    def region(self, shape: TrainShape, *vals: tuple[int, int], inverse: bool = False) -> TensorTrain[NDArray]:
+        """
+        Construct the indicator tensor for an axis-aligned region.
+
+        Each ``(dim_idx, dim_val)`` in ``vals`` fixes one dimension to the
+        given zero-based index; dimensions not listed are unrestricted. Each
+        dimension may be listed at most once, and negative indices count from
+        the end of that dimension. If ``inverse`` is true, return the
+        complement of the region indicator.
+        """
+        return TensorTrain(_region(self.namespace, shape, *vals, inverse=inverse), copy_data=False)
 
     def full(self, shape: TrainShape, value: float) -> TensorTrain[NDArray]:
         """
@@ -432,6 +564,38 @@ class TrainSum[NDArray: Any]:
         The resulting TensorTrain will have rank one.
         """
         return TensorTrain(_full(self.namespace, shape, value), copy_data=False)
+
+    def rand(
+        self,
+        shape: TrainShape,
+        max_rank: int, /
+    ) -> TensorTrain[NDArray]:
+        """
+        Construct a random quantics tensor train with uniformly sampled cores.
+
+        Core entries are sampled uniformly from ``[-0.5, 0.5)``. ``max_rank``
+        sets an upper bound on the train's internal ranks; ranks are also
+        limited by the maximum possible ranks for ``shape``.
+        """
+        return TensorTrain(
+            _rand(self.namespace, shape, max_rank, "uniform"), copy_data=False
+        )
+
+    def randn(
+        self,
+        shape: TrainShape,
+        max_rank: int, /
+    ) -> TensorTrain[NDArray]:
+        """
+        Construct a random quantics tensor train with normally sampled cores.
+
+        Core entries are sampled from the standard normal distribution.
+        ``max_rank`` sets an upper bound on the train's internal ranks; ranks
+        are also limited by the maximum possible ranks for ``shape``.
+        """
+        return TensorTrain(
+            _rand(self.namespace, shape, max_rank, "normal"), copy_data=False
+        )
 
     def exp(
         self, grid: UniformGrid, factor: float, offset: float
@@ -498,6 +662,15 @@ class TrainSum[NDArray: Any]:
         upper triangular toeplitz matrices. The resulting tensor train is rank 2.
         """
         return TensorTrain(_toeplitz(self.namespace, dim, mode), copy_data=False)
+
+    def convolution_operator(
+        self, dim1: Dimension, dim2: Dimension, mode: Literal["full", "same"],
+        ) -> TensorTrain[NDArray]:
+        """
+        Convolution operator for two dimensions. The operator can be used to convolve a vector with a
+        kernel by the einsum expression 'ijk,j,k->i'.
+        """
+        return TensorTrain(_convolution_operator(self.namespace, dim1, dim2, mode), copy_data=False)
 
     def dwt(self, dim: Dimension, coeffs: Sequence[float]) -> TensorTrain[NDArray]:
         """
@@ -569,57 +742,71 @@ class TrainSum[NDArray: Any]:
     # -------------------------------------------------------------------------------------------------
     # binary train wrapper
 
-    def binary_train(self, shape: TrainShape, eqs: Sequence[IntegerEquation]) -> TensorTrain[NDArray]:
+    def binary_train(self, shape: Sequence[Dimension] | TrainShape, eqs: Sequence[IntegerEquation], use_gram: bool = False) -> TensorTrain[NDArray]:
         """
         Construct a tensor train from a sequence of integer equations. The resulting tensor train
         has entries 1 at the indices where all equations are satisfied and zero otherwise.
         """
-        return TensorTrain(_binary_train(self.namespace, shape, eqs))
+        if not isinstance(shape, TrainShape):
+            shape = tuple(shape)
+        return TensorTrain(_binary_train(self.namespace, shape, eqs, use_gram), copy_data=False)
 
     def linear_integer_equation(
             self,
             dims: Sequence[Dimension],
             coeffs: Sequence[int],
             rhs: int,
-            solver: PulpSolver = PulpStandardSolver(msg=False),
+            solver: Solver = StandardSolver(**StandardSolverArgs),
+            method: Literal["necessary", "dp", "ilp", "ilp-carry", "auto"] = "auto",
         ) -> LinearIntegerEquation:
         """
         Linear integer equation: :math:`\\sum^N_i c_i x_i = \\Delta`. :math:`c_i` are integer coefficients,
         :math:`x_i` are the dimensions and :math:`\\Delta` is the right hand side.
+
+        ILP methods use SciPy by default. Pass a ScipySolver to configure it,
+        or a PuLP solver instance to use PuLP. Inconclusive solves retain slices.
         """
-        return LinearIntegerEquation(tuple(dims), tuple(coeffs), rhs, solver)
+        return LinearIntegerEquation(tuple(dims), tuple(coeffs), rhs, solver, method)
 
     def modulo_integer_equation(
             self,
             dims: Sequence[Dimension],
             coeffs: Sequence[int],
             rhs: int,
-            solver: PulpSolver = PulpStandardSolver(msg=False)
+            solver: Solver = StandardSolver(**StandardSolverArgs),
+            method: Literal["dp", "ilp", "contiguous", "auto"] = "contiguous",
         ) -> ModuloIntegerEquation:
         """
         Modulo integer equation: :math:`\\sum^N_i c_i x_i \\mod m = \\Delta`. :math:`c_i` are integer coefficients,
         :math:`x_i` are the dimensions, :math:`m` is the product of the sizes of the dimensions and :math:`\\Delta` is the right hand side.
+
+        ILP methods use SciPy by default. Pass a ScipySolver to configure it,
+        or a PuLP solver instance to use PuLP. Inconclusive feasibility solves
+        retain slices; inconclusive equality checks do not prove equality.
         """
-        return ModuloIntegerEquation(tuple(dims), tuple(coeffs), rhs, solver)
+        return ModuloIntegerEquation(tuple(dims), tuple(coeffs), rhs, solver, method)
 
     def range_integer_equation(
             self,
             dims: Sequence[Dimension],
             lower: Sequence[int],
             upper: Sequence[int],
-            solver: PulpSolver = PulpStandardSolver(msg=False)
         ) -> RangeIntegerEquation:
         """
         Range integer equation: :math:`l_i \\leq x_i \\leq u_i`. :math:`x_i` are the dimensions, :math:`l_i` and
         :math:`u_i` are the lower and upper bounds for the dimensions, respectively.
         """
-        return RangeIntegerEquation(tuple(dims), tuple(lower), tuple(upper), solver)
+        return RangeIntegerEquation(tuple(dims), tuple(lower), tuple(upper))
+
 
     # -------------------------------------------------------------------------------------------------
     # fourier transform wrapper
 
     def qft(
-        self, dim: Dimension, decomp: MatrixDecomposition = SVDecomposition(max_rank=16)
+        self,
+        dim: Dimension,
+        norm: Literal["backward", "ortho", "forward"] = "backward",
+        decomp: MatrixDecomposition = SVDecomposition(max_rank=16)
     ) -> TensorTrain[NDArray]:
         """
         Quantum fourier transformation matrix as a quantics tensor train.
@@ -627,10 +814,13 @@ class TrainSum[NDArray: Any]:
         a specified dimension. The decomposition can be specified to control the
         accuracy of the resulting transformation.
         """
-        return TensorTrain(_qft(self.namespace, dim, decomp), copy_data=False)
+        return TensorTrain(_qft(self.namespace, dim, norm, decomp), copy_data=False)
 
     def iqft(
-        self, dim: Dimension, decomp: MatrixDecomposition = SVDecomposition(max_rank=16)
+        self,
+        dim: Dimension,
+        norm: Literal["backward", "ortho", "forward"] = "backward",
+        decomp: MatrixDecomposition = SVDecomposition(max_rank=16)
     ) -> TensorTrain[NDArray]:
         """
         Inverse quantum fourier transformation matrix as a quantics tensor train.
@@ -638,7 +828,7 @@ class TrainSum[NDArray: Any]:
         As for the qft, the decomposition can be specified to control the accuracy of
         the resulting transformation.
         """
-        return TensorTrain(_iqft(self.namespace, dim, decomp), copy_data=False)
+        return TensorTrain(_iqft(self.namespace, dim, norm, decomp), copy_data=False)
 
     def qftshift(
         self, train: TensorTrain[NDArray], axis: int = 0
@@ -663,6 +853,7 @@ class TrainSum[NDArray: Any]:
         Sample frequencies for the quantum fourier transform.
         """
         return TensorTrain(_qftfreq(self.namespace, dim, d), copy_data=False)
+
 
     # -------------------------------------------------------------------------------------------------
     # io wrapper
@@ -719,7 +910,7 @@ class TrainSum[NDArray: Any]:
     def linear_map(
         self,
         eq: str,
-        *ops: TrainShape | TensorTrain[NDArray],
+        *ops: TrainShape | NDArray | TensorTrain[NDArray],
         optimizer: OptimizeKind = DEFAULT_OPTIMIZER,
         explicit: bool = False,
     ) -> LinearMap[NDArray]:
@@ -739,6 +930,28 @@ class TrainSum[NDArray: Any]:
         """
         return Lanczos(nsteps=nsteps, subspace=subspace, eps=eps, solver=solver)
 
+    def davidson(
+        self,
+        *,
+        nsteps: int = 1,
+        subspace: int = 3,
+        eps: float = 1e-8,
+        eps_value: float = 1e-8,
+        tol: float = 1e-12,
+        solver: MatrixEigenvalueDecomposition = EigHSolver(),
+    ) -> Davidson:
+        """
+        Davidson iterative eigenvalue solver.
+        """
+        return Davidson(
+            nsteps=nsteps,
+            subspace=subspace,
+            eps=eps,
+            eps_value=eps_value,
+            tol=tol,
+            solver=solver,
+        )
+
     def gmres(
         self,
         *,
@@ -751,6 +964,39 @@ class TrainSum[NDArray: Any]:
         GMRES iterative linear solver.
         """
         return GMRES(nsteps=nsteps, subspace=subspace, eps=eps, solver=solver)
+
+    def lsqr(
+        self,
+        *,
+        nsteps: int = 10,
+        eps: float = 1e-8,
+    ) -> LSQR:
+        """
+        LSQR iterative linear solver.
+        """
+        return LSQR(nsteps=nsteps, atol=eps, btol=eps)
+
+    def cg(
+        self,
+        *,
+        nsteps: int = 10,
+        atol: float = 1e-8,
+        btol: float = 1e-8,
+        true_residuals: bool = False,
+        precondition: bool = False,
+    ) -> CG:
+        """
+        Conjugate gradient iterative linear solver.
+        """
+        return CG(
+            nsteps=nsteps,
+            atol=atol,
+            btol=btol,
+            true_residuals=true_residuals,
+            precondition=precondition
+        )
+
+
 
     def eigsolver[T: LocalEigSolverResult](
         self,
@@ -773,6 +1019,29 @@ class TrainSum[NDArray: Any]:
             optimizer=optimizer,
         )
 
+    def generalized_eigsolver[T: LocalGeneralizedEigSolverResult](
+        self,
+        left_maps: Sequence[LinearMap[NDArray]],
+        right_maps: Sequence[LinearMap[NDArray]],
+        eps: float = 1e-10,
+        solver: LocalGeneralizedEigSolver[T] = Davidson(),
+        decomposition=SVDecomposition(),
+        strategy: SweepingStrategy = SweepingStrategy(ncores=2, nsweeps=10),
+        optimizer: OptimizeKind = DEFAULT_OPTIMIZER,
+    ) -> GeneralizedEigSolver[NDArray, LocalGeneralizedEigSolverResult]:
+        """
+        Variational eigenvalue solver for quantics tensor trains.
+        """
+        return GeneralizedEigSolver(
+            left_maps,
+            right_maps,
+            eps=eps,
+            solver=solver,
+            decomposition=decomposition,
+            strategy=strategy,
+            optimizer=optimizer,
+        )
+
     def linsolver[T: LocalLinSolverResult](
         self,
         rhs: TensorTrain[NDArray],
@@ -782,6 +1051,7 @@ class TrainSum[NDArray: Any]:
         decomposition=SVDecomposition(),
         strategy: SweepingStrategy = SweepingStrategy(ncores=2, nsweeps=10),
         optimizer: OptimizeKind = DEFAULT_OPTIMIZER,
+        random: Optional[tuple[Literal["uniform", "normal"], int]] = None,
     ) -> LinSolver[NDArray, T]:
         """
         Variational linear solver for quantics tensor trains. Note that the meaning of the
@@ -797,17 +1067,45 @@ class TrainSum[NDArray: Any]:
             decomposition=decomposition,
             strategy=strategy,
             optimizer=optimizer,
+            random=random,
         )
 
     # -------------------------------------------------------------------------------------------------
     # operation wrapper
 
+    def parallel_cross_interpolate(
+        self,
+        shape: TrainShape,
+        func: Callable[[NDArray], NDArray],
+        start_idxs: Optional[NDArray] = None,
+        workers: int = 1,
+        threads_per_worker: int = 1,
+        callback: Optional[Callable[[int, float], bool]] = None,
+    ) -> TensorTrain[NDArray]:
+        """
+        Construct a quantics tensor train from some provided data by parallel cross interpolation.
+        The data is provided as a function that takes an array of indices and returns the corresponding values.
+        The resulting tensor train will be constructed in parallel using the specified number of workers and threads per worker.
+        Works only for free-threaded Python.
+        """
+        opts = get_options(self.namespace, OptionType.CROSS)
+        strategy = SweepingStrategy(ncores=2, nsweeps=2*opts.strategy.nsweeps+1, mode="switch")
+        cross = ParallelCrossInterpolation(
+            solver=opts.solver,
+            strategy=strategy,
+            eps=opts.eps,
+            workers=workers,
+            threads_per_worker=threads_per_worker,
+        )
+        base = cross(self.namespace, func, shape, start_idxs=start_idxs, callback=callback)
+        return TensorTrain(base, copy_data=False)
+
     def einsum(
         self,
         eq: str,
-        *ops: TensorTrain[NDArray],
+        *ops: NDArray | TensorTrain[NDArray],
         result_shape: NoneType | TrainShape = None,
-    ) -> float | complex | TensorTrain[NDArray]:
+    ) -> TensorTrain[NDArray]:
         """
         Perform an einsum operation. The resulting tensor train will always be as exact as possible
         (in the sense of the least indices are contracted together) unless a result shape is provided.
@@ -817,14 +1115,18 @@ class TrainSum[NDArray: Any]:
         expression 'ij,i,j->ij' with ij as tensor train that only has ones.
         Affected by einsum context manager.
         """
-        bases = [op._base for op in ops]
-        res = _einsum(eq, *bases, result_shape=result_shape)
+        #bases = [op._base if isinstance(op, TensorTrain) else op for op in ops]
+        ops_ = _get_bases(*ops)
+        res = _einsum(eq, *ops_, result_shape=result_shape)
         if not isinstance(res, TrainBase):
             return res
         return TensorTrain(res, copy_data=False)
 
     def einsum_expression(
-        self, eq: str, *ops: TrainShape, result_shape: NoneType | TrainShape = None
+        self,
+        eq: str,
+        *ops: tuple[int,...] | TrainShape,
+        result_shape: NoneType | TrainShape = None,
     ) -> EinsumExpression:
         """
         Create an einsum expression to be used with tensor trains. The expression is optimized
@@ -837,17 +1139,17 @@ class TrainSum[NDArray: Any]:
         self,
         eq: str,
         idxs: NDArray,
-        *ops: TensorTrain[NDArray],
+        *ops: NDArray | TensorTrain[NDArray],
     ) -> NDArray:
         """
         Perform an evaluation at idxs of an einsum expression. Affected by einsum context manager.
         """
-        return _evaluate(eq, idxs, *[op._base for op in ops])
+        return _evaluate(idxs, *[op._base for op in ops], eq=eq)
 
     def evaluate_expression(
         self,
         eq: str,
-        *ops: TrainShape,
+        *ops: tuple[int,...] | TrainShape,
     ) -> EvaluateExpression:
         """
         Create an evaluation expression to be used with tensor trains. The expression is optimized
@@ -864,14 +1166,15 @@ class TrainSum[NDArray: Any]:
 
     def add(
         self,
-        train1: TensorTrain[NDArray],
-        train2: TensorTrain[NDArray],
-        *trains: TensorTrain[NDArray],
+        train1: NDArray | TensorTrain[NDArray],
+        train2: NDArray | TensorTrain[NDArray],
+        *trains: NDArray | TensorTrain[NDArray],
     ) -> TensorTrain[NDArray]:
         """
         Add multiple tensor trains. Affected by einsum context manager.
         """
-        base = add(train1._base, train2._base, *[train._base for train in trains])
+        ops_ = _get_bases(train1._base, train2._base, *[train._base for train in trains])
+        base = add(*ops_)
         return TensorTrain(base, copy_data=False)
 
     def outer(self, *trains: TensorTrain[NDArray]) -> TensorTrain[NDArray]:
@@ -879,18 +1182,6 @@ class TrainSum[NDArray: Any]:
         Form the outer product of multiple tensor trains by fusing them.
         """
         base = outer(*[train._base for train in trains])
-        return TensorTrain(base, copy_data=False)
-
-    def convolve(
-        self,
-        train1: TensorTrain[NDArray],
-        train2: TensorTrain[NDArray],
-    ) -> TensorTrain[NDArray]:
-        """
-        Full one-dimensional convolution using a binary-train selection tensor.
-        If the inputs have sizes n and m, the result has size n + m - 1.
-        """
-        base = _convolve(train1._base, train2._base)
         return TensorTrain(base, copy_data=False)
 
     # -------------------------------------------------------------------------------------------------
@@ -1035,13 +1326,12 @@ class TrainSum[NDArray: Any]:
     def sketching(
         self,
         *,
-        sketch_stack_size: int = 4,
-        sketch_rank: int = 6,
-        sketch_seed: int | None = None,
-        sketch_random_distribution: Literal[
+        rank: int = 6,
+        stack_size: int = 1,
+        seed: int | None = None,
+        distribution: Literal[
             "gaussian", "uniform", "stiefel"
         ] = "gaussian",
-        sketch_mode: Literal["flattened", "stacked"] = "stacked",
         direction: Direction = Direction.TO_RIGHT,
         optimizer: OptimizeKind = DEFAULT_OPTIMIZER,
     ) -> SketchingOptions:
@@ -1051,16 +1341,36 @@ class TrainSum[NDArray: Any]:
         return SketchingOptions(
             namespace=self.namespace,
             optimizer=optimizer,
-            sketch_stack_size=sketch_stack_size,
-            sketch_rank=sketch_rank,
-            sketch_seed=sketch_seed,
-            sketch_random_distribution=sketch_random_distribution,
-            sketch_mode=sketch_mode,
+            stack_size=stack_size,
+            rank=rank,
+            seed=seed,
+            random_distribution=distribution,
             direction=direction,
         )
 
+    @overload
     def cross(
-        self, *, max_rank: int, eps: float, solver: Optional[MatrixLeastSquares] = None
+        self, *,
+        strategy: SweepingStrategy,
+        eps: float,
+        solver: Optional[MatrixLeastSquares] = None,
+        callback: Optional[Callable[[LocalRange, float], None]] = None
+    ) -> CrossOptions: ...
+    @overload
+    def cross(
+        self, *,
+        max_rank: int,
+        eps: float,
+        solver: Optional[MatrixLeastSquares] = None,
+        callback: Optional[Callable[[LocalRange, float], None]] = None
+    ) -> CrossOptions: ...
+    def cross(
+        self, *,
+        max_rank: Optional[int] = None,
+        strategy: Optional[SweepingStrategy] = None,
+        eps: float,
+        solver: Optional[MatrixLeastSquares] = None,
+        callback: Optional[Callable[[LocalRange, float], None]] = None
     ) -> CrossOptions:
         """
         Manager for cross interpolation based operations. max_rank specifies the sweeping
@@ -1068,9 +1378,19 @@ class TrainSum[NDArray: Any]:
         """
         if solver is None:
             solver = LstsqSolver()
-        strat = SweepingStrategy(ncores=2, nsweeps=max_rank // 2 - 1)
+        if strategy is None and max_rank is not None:
+            strat = SweepingStrategy(ncores=2, nsweeps=max_rank // 2 - 1)
+        elif strategy is not None:
+            strat = strategy
+            strat.ncores = 2
+        else:
+            raise ValueError("Either max_rank or strategy must be provided.")
         return CrossOptions(
-            namespace=self.namespace, strategy=strat, eps=eps, solver=solver
+            namespace=self.namespace,
+            strategy=strat,
+            eps=eps,
+            solver=solver,
+            callback=callback,
         )
 
     def evaluation(

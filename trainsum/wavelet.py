@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from math import prod
 from typing import Sequence
 
@@ -42,8 +38,8 @@ def dwt[T: ArrayLike](
     coeff_train2 = TrainBase(trainshape(dims[-1]), [coeffs_ar2])
 
     shape = trainshape(*dims, mode="interleaved_rear")
-    eq1 = LinearIntegerEquation(dims, coeffs=(2, -1, 1), rhs=0)
-    eq2 = LinearIntegerEquation(dims, coeffs=(2, -1, 1), rhs=dims[1].size())
+    eq1 = LinearIntegerEquation(dims, coeffs=(2, -1, 1), rhs=0, method="necessary")
+    eq2 = LinearIntegerEquation(dims, coeffs=(2, -1, 1), rhs=dims[1].size(), method="necessary")
     bin_train = binary_train(xp, dims, [eq1, eq2])
     #print(bin_train.shape)
 

@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Sequence, overload
 from dataclasses import dataclass
 from copy import deepcopy
@@ -39,7 +35,10 @@ class Dimension[T: ArrayLike](SequenceOf[Digit]):
         self, size: int | Sequence[int], /, idf: int | NoneType = None
     ) -> None:
         if isinstance(size, int):
-            bases = prime_factorization(size)
+            if size > 1:
+                bases = prime_factorization(size)
+            else:
+                bases = [size]
         else:
             bases = size
 
@@ -57,8 +56,8 @@ class Dimension[T: ArrayLike](SequenceOf[Digit]):
     def _check_bases(self, bases: Sequence[int]) -> None:
         if len(bases) == 0:
             raise ValueError("Dimension must have at least one digit")
-        if any(b < 2 for b in bases):
-            raise ValueError("All bases must be at least 2")
+        #if any(b < 2 for b in bases):
+        #    raise ValueError("All bases must be at least 2")
 
     # -------------------------------------------------------------------------
     # methods
@@ -101,6 +100,9 @@ class Dimension[T: ArrayLike](SequenceOf[Digit]):
 
     def __str__(self) -> str:
         return f"Dimension({str([d.base for d in self])})"
+
+    def __repr__(self) -> str:
+        return str(self)
 
     def __hash__(self) -> int:
         return hash((*self[:],))

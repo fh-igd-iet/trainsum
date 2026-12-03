@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from trainsum.exactaddition import ExactAddition
 from .backend import ArrayLike
 from .trainbase import TrainBase
@@ -59,7 +55,4 @@ def assign[T: ArrayLike](
     return res
 
 def get_num(slc: slice, dim: int) -> int:
-    start = slc.start if slc.start is not None else 0
-    stop = slc.stop if slc.stop is not None else dim
-    step = slc.step if slc.step is not None else 1
-    return (stop - start + step - 1) // step
+    return len(range(*slc.indices(dim)))

@@ -1,16 +1,14 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
+from math import prod
 from typing import Any, Sequence, overload, Optional, Self
 from copy import deepcopy
 
 from .backend import ArrayLike, namespace_of_arrays, to_device, device, shape
 from .qrdecomposition import QRDecomposition
 from .tensordecomposition import TensorDecomposition
-
 from .normalization import Normalization
-from .trainshape import TrainShape, transform_index
+
+from .dimension import Dimension
+from .trainshape import TrainShape, trainshape, transform_index
 
 
 class TrainBase[T: ArrayLike]:
@@ -169,19 +167,79 @@ class TrainBase[T: ArrayLike]:
         self._shape = self._shape.reverse()
         self._norm.reverse()
 
-    def extend(self, *trains: Self, copy_data: bool = True) -> None:
-        self._shape.extend(*(train._shape for train in trains))
-        for train in trains:
+    def extend(self, *ops: T | Self, copy_data: bool = True) -> Self:
+        return self._get_base(self, *ops, copy_data=copy_data)
+
+    def prepend(self, *ops: T | Self, copy_data: bool = True) -> Self:
+        return self._get_base(*ops, self, copy_data=copy_data)
+
+    def _get_base(self, *ops: T | Self, copy_data: bool = True) -> Self:
+        xp = namespace_of_arrays(self._data[0])
+        shape = trainshape(*get_shapes(*ops))
+        cores = []
+        norms = []
+        for train in ops:
+            if not isinstance(train, TrainBase):
+                cores.append(train[xp.newaxis,...,xp.newaxis])
+                continue
             for data in train._data:
                 if copy_data:
-                    self._data.append(deepcopy(data))
+                    cores.append(deepcopy(data))
                 else:
-                    self._data.append(data)
-            self._norm.extend(train._norm)
+                    cores.append(data)
+            norms.extend(train._norm)
+        return type(self)(shape, cores, norms, copy_data=copy_data)
+
+    def flatten(self, idxs: Sequence[int]) -> None:
+        """Flatten the dimensions of the shape at the given indices."""
+        self._shape = self._shape.flatten(idxs)
 
     def permute_dims(self, order: Sequence[int]) -> None:
         """Permute the dimensions of the shape according to the given order."""
         self._shape.permute_dims(order)
+
+    # ------------------------------------------------------------------------
+    # magic
+
+    def __int__(self) -> int:
+        return int(self.to_number())
+
+    def __float__(self) -> float:
+        return float(self.to_number())
+
+    def __complex__(self) -> complex:
+        return complex(self.to_number())
+
+    def to_number(self) -> T:
+        size = prod(dim.size() for dim in self._shape.dims)
+        if size != 1:
+            raise ValueError("Cannot convert to number: shape size is not 1.")
+        xp = namespace_of_arrays(self._data[0])
+        res = self._data[0]
+        for i in range(1, len(self._data)):
+            res = xp.tensordot(res, self._data[i], axes=([-1], [0]))
+        res = xp.reshape(res, ())
+        return res
+
+    
+    # ------------------------------------------------------------------------
+    # multiplication
+
+    def __imul__(self, other: int | float) -> Self:
+        self._data[0] *= other
+        return self
+
+    def __mul__(self, other: int | float, /) -> Self:
+        return deepcopy(self).__imul__(other)
+
+    def __rmul__(self, other: int | float, /) -> Self:
+        return deepcopy(self).__imul__(other)
+
+    def __pos__(self) -> Self:
+        return deepcopy(self).__imul__(1)
+
+    def __neg__(self) -> Self:
+        return deepcopy(self).__imul__(-1)
 
     def _check_shape_vs_data(
         self, shape: TrainShape, data: Sequence[ArrayLike]
@@ -209,3 +267,21 @@ class TrainBase[T: ArrayLike]:
                 )
         if data[0].shape[0] != 1 or data[-1].shape[-1] != 1:
             raise ValueError("First and last cores must have rank 1 on the outside")
+
+
+def get_shapes[T: ArrayLike](*ops: int | tuple[int,...] | T | TrainShape | TrainBase[T]) -> Sequence[TrainShape]:
+    shapes = []
+    for op in ops:
+        if isinstance(op, TrainShape):
+            shapes.append(op)
+        elif isinstance(op, TrainBase):
+            shapes.append(op.shape)
+        elif isinstance(op, int):
+            shapes.append(trainshape(Dimension([op]), mode="full"))
+        elif isinstance(op, tuple):
+            dims = [Dimension([d]) for d in op]
+            shapes.append(trainshape(*dims, mode="full"))
+        else:
+            dims = [Dimension([d]) for d in op.shape]
+            shapes.append(trainshape(*dims, mode="full"))
+    return shapes

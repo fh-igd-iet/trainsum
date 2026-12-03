@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from math import prod
 from typing import Optional, Sequence, Callable, Generator
 from collections import deque
@@ -63,12 +59,14 @@ class CrossInterpolation[T: ArrayLike]:
         func: Callable[[T], T],
         tshape: TrainShape,
         start_idxs: Optional[T] = None,
+        callback: Optional[Callable[[LocalRange, float], None]] = None,
+        oracle: Optional[Callable[[TrainBase], T]] = None,
     ) -> TrainBase[T]:
         train = full(xp, tshape, 0.0)
         train.dtype = get_dtype(xp, tshape, func)
-        for lrange, eps in self._gen(func, train, start_idxs):
-            # print(f"eps={eps:.2e} at range {lrange.begin}:{lrange.end}", end='\n', flush=True)
-            pass
+        for lrange, eps in self._gen(func, train, start_idxs, oracle):
+            if callback is not None:
+                callback(lrange, eps)
         return train
 
     def _gen(
@@ -76,45 +74,27 @@ class CrossInterpolation[T: ArrayLike]:
         func: Callable[[T], T],
         train: TrainBase[T],
         start_idxs: Optional[T] = None,
+        oracle: Optional[Callable[[TrainBase], T]] = None,
     ) -> Generator[tuple[LocalRange, float]]:
         max_rank = 2 * self._strat.nsweeps + 1
-        cross_gen = cross_interpolation(func, train, self.solver, max_rank, start_idxs)
+        cross_gen = cross_interpolation(func, train, self.solver, max_rank, start_idxs, oracle)
         eps = deepcopy(self.eps)
         try:
             errs = deque[float]()
             for _, lrange in self._strat(train.shape):
                 err_val = cross_gen.send(lrange)
                 errs.append(err_val)
-                if len(errs) == len(train.shape):
+                if len(errs) >= len(train.shape):
                     errs.popleft()
 
                 mean = sum(errs) / len(errs)
                 yield lrange, mean
-                if mean < eps:
+                if len(errs)+1 == len(train.shape) and mean < eps:
                     break
             raise GeneratorExit
 
         except GeneratorExit:
             cross_gen.close()
-
-    def _get_strat(self, shape: TrainShape) -> Generator[tuple[int, LocalRange]]:
-        right1 = [
-            LocalRange(begin=i, end=i + 2)
-            for i in range(0, len(shape), 2)
-            if i + 2 <= len(shape)
-        ]
-        right2 = [
-            LocalRange(begin=i, end=i + 2)
-            for i in range(1, len(shape), 2)
-            if i + 2 <= len(shape)
-        ]
-        for i in range(4 * self._strat.nsweeps):
-            if i % 2 == 0:
-                for j in range(len(right1)):
-                    yield i // 2, right1[j]
-            else:
-                for j in range(len(right2)):
-                    yield i // 2, right2[j]
 
 
 def cross_interpolation[T: ArrayLike](
@@ -123,8 +103,9 @@ def cross_interpolation[T: ArrayLike](
     solver: MatrixLeastSquares,
     max_rank: int,
     start_idxs: Optional[T] = None,
+    oracle: Optional[Callable[[TrainBase], T]] = None,
 ) -> Generator[float, LocalRange]:
-    gen = cross_interpolation_gen(func, train, solver, max_rank, start_idxs)
+    gen = cross_interpolation_gen(func, train, solver, max_rank, start_idxs, oracle)
     next(gen)
     return gen
 
@@ -135,7 +116,9 @@ def cross_interpolation_gen[T: ArrayLike](
     solver: MatrixLeastSquares,
     max_rank: int,
     start_idxs: Optional[T] = None,
+    oracle: Optional[Callable[[TrainBase], T]] = None,
 ) -> Generator[float, LocalRange]:
+
     def func_(x: T) -> T:
         xp = namespace_of_arrays(x)
         x_ = xp.reshape(x, (x.shape[0], prod(shape(x)[1:])))
@@ -170,6 +153,7 @@ def cross_interpolation_gen[T: ArrayLike](
     ]
 
     err_val = xp.inf
+    idx = 0
     try:
         while True:
             data = yield err_val
@@ -199,28 +183,46 @@ def cross_interpolation_gen[T: ArrayLike](
             err_val = float(
                 xp.linalg.vector_norm(err) / xp.linalg.vector_norm(picore._data[...])
             )
+            idx += 1
+            if idx == len(train.shape)*2+1:
+                idx = 0
+                if oracle is not None:
+                    fill_train(train, fcores, picores, func_, solver)
+                    idx = oracle(train)
+                    add_idxs(dims, fcores, idx)
 
     except GeneratorExit:
-        for i in range(len(picores) - 1):
-            lcore, rcore, picore = fcores[i], fcores[i + 1], picores[i]
-            picore.update_rows(lcore, rcore, func_)
-            picore.update_cols(lcore, rcore, func_)
-
-        data = [picores[0].left()]
-        for i in range(1, len(fcores)):
-            data.append(picores[i - 1].result_right(solver))
-        for i in range(len(train.shape)):
-            core_shape = (
-                data[i].shape[0],
-                *train.shape.middle(i),
-                data[i].shape[-1],
-            )
-            data[i] = xp.reshape(data[i], core_shape)
-        train.set_data(slice(0, len(data)), data)
+        fill_train(train, fcores, picores, func_, solver)
 
 
 def random_idxs(dims: Sequence[Dimension]) -> list[int]:
     return [randint(0, dim.size() - 1) for dim in dims]
+
+def fill_train[T: ArrayLike](
+        train: TrainBase[T],
+        func_cores: list[FunctionalCore],
+        pi_cores: list[PiCore],
+        func: Callable[[T], T],
+        solver: MatrixLeastSquares
+) -> None:
+
+    xp = namespace_of_trains(train)
+    for i in range(len(pi_cores) - 1):
+        lcore, rcore, picore = func_cores[i], func_cores[i + 1], pi_cores[i]
+        picore.update_rows(lcore, rcore, func)
+        picore.update_cols(lcore, rcore, func)
+
+    data = [pi_cores[0].left()]
+    for i in range(1, len(func_cores)):
+        data.append(pi_cores[i - 1].result_right(solver))
+    for i in range(len(train.shape)):
+        core_shape = (
+            data[i].shape[0],
+            *train.shape.middle(i),
+            data[i].shape[-1],
+        )
+        data[i] = xp.reshape(data[i], core_shape)
+    train.set_data(slice(0, len(data)), data)
 
 
 def add_idxs[T: ArrayLike](

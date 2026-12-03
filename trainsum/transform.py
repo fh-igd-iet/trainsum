@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Callable
 
 
@@ -36,5 +32,5 @@ def transform[T: ArrayLike](
 
     func_ = lambda idxs: func(expr(idxs, train))
     cross = CrossInterpolation(solver=opts.solver, strategy=opts.strategy, eps=opts.eps)
-    res = cross(xp, func_, train.shape, idxs)
+    res = cross(xp, func_, train.shape, idxs, opts.callback)
     return res

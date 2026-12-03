@@ -1,8 +1,4 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
-from typing import Generator, Sequence, Optional, Callable
+from typing import Generator, Literal, Sequence, Optional, Callable
 from copy import deepcopy
 from string import ascii_lowercase
 
@@ -24,6 +20,8 @@ from .einsumcontraction import EinsumContraction
 from .contractor import OptimizeKind, DEFAULT_OPTIMIZER
 from .generatorcallabletype import GeneratorCallableType
 from .operationspace import einsum_operation_shape
+from .implicitmatrix import ImplicitMatrix
+from .rand import rand
 
 
 class LinSolver[T: ArrayLike, S: LocalLinSolverResult]:
@@ -31,7 +29,8 @@ class LinSolver[T: ArrayLike, S: LocalLinSolverResult]:
     decomposition: MatrixDecomposition
     strategy: SweepingStrategy
     optimizer: OptimizeKind
-    _maps: Sequence[LinearMap]
+    random: Optional[tuple[Literal["normal", "uniform"], int]] = None
+    _maps: Sequence[LinearMap[T]]
     _rhs_gen: InnerGenerator
     _rhs: TrainBase[T]
 
@@ -43,11 +42,13 @@ class LinSolver[T: ArrayLike, S: LocalLinSolverResult]:
         decomposition: MatrixDecomposition = SVDecomposition(),
         strategy: SweepingStrategy = SweepingStrategy(),
         optimizer: OptimizeKind = DEFAULT_OPTIMIZER,
+        random: Optional[tuple[Literal["normal", "uniform"], int]] = None,
     ) -> None:
         self.solver = deepcopy(solver)
         self.decomposition = deepcopy(decomposition)
         self.strategy = deepcopy(strategy)
         self.optimizer = deepcopy(optimizer)
+        self.random = random
         self._maps = maps
         self._rhs = deepcopy(rhs)
         self._rhs_gen = self._get_gen(rhs.shape)
@@ -75,21 +76,40 @@ class LinSolver[T: ArrayLike, S: LocalLinSolverResult]:
     ) -> Generator[S, LocalRange]:
         xp = namespace_of_trains(guess)
 
+        if self.random is not None:
+            left_op = rand(xp, self._rhs.shape, self.random[1], mode=self.random[0])
+            rand_vec = local_vector(left_op, self.decomposition)
+            rand_orth = lambda lrange, data: rand_vec.send((lrange, data))
+        else:
+            left_op = guess
+            rand_orth = lambda _, __: None
+
         lvec = local_vector(guess, self.decomposition)
-        rhs_gen = self._rhs_gen(guess, self._rhs, expr=expr)
-        map_gens = [lin_map(guess, expr=expr) for lin_map in self._maps]
+        rhs_gen = self._rhs_gen(left_op, self._rhs, expr=expr)
+        map_gens = [lin_map(left_op, guess, expr=expr) for lin_map in self._maps]
         gen_type = GeneratorCallableType.FULL
 
         loc_res = None
+        lrand = None
         data = xp.empty(0)
+        mat = ImplicitMatrix[T]()
         try:
             while True:
                 lrange = yield loc_res  # type: ignore
                 vec = lvec.send((lrange, data))
-                funcs = [gen.send((lrange, gen_type)) for gen in map_gens]
-                func = lambda x: sum((f(x) for f in funcs[1:]), start=funcs[0](x))
+                lrand = rand_orth(lrange, lrand)
+                funcs = [
+                    gen.send((lrange, lrange, gen_type)) for gen in map_gens
+                ]
+                mat.forward = lambda x: sum((f.forward(x) for f in funcs[1:]), start=funcs[0].forward(x))
+                mat.adjoint = lambda x: sum((f.adjoint(x) for f in funcs[1:]), start=funcs[0].adjoint(x))
+                mat.diagonal = (
+                    (lambda: sum((f.diagonal() for f in funcs[1:]), start=funcs[0].diagonal()))
+                    if all(f.diagonal is not None for f in funcs)
+                    else None
+                )
                 lrhs = rhs_gen.send((lrange, gen_type))
-                loc_res = self.solver(func, lrhs, vec)  # type: ignore
+                loc_res = self.solver(mat, lrhs, vec)  # type: ignore
                 data = loc_res.array
         finally:
             for gen in map_gens:

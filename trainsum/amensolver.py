@@ -1,8 +1,4 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
-from typing import Generator, Sequence, Callable, Optional
+from typing import Generator, Sequence, Callable, Optional, Literal
 from copy import deepcopy
 from string import ascii_lowercase
 from math import prod
@@ -27,7 +23,7 @@ from .operationspace import einsum_operation_shape
 from .matrixdecomposition import MatrixDecomposition
 from .normalization import Normalization
 from .svdecomposition import SVDecomposition
-
+from .implicitmatrix import ImplicitMatrix
 
 class AMEnSolver[T: ArrayLike, S: LocalLinSolverResult]:
     @property
@@ -46,7 +42,7 @@ class AMEnSolver[T: ArrayLike, S: LocalLinSolverResult]:
     optimizer: OptimizeKind
     decomposition: MatrixDecomposition
     _strategy: SweepingStrategy
-    _maps: Sequence[LinearMap]
+    _maps: Sequence[LinearMap[T]]
     _rhs_gen: InnerGenerator
     _rhs: TrainBase[T]
 
@@ -58,11 +54,13 @@ class AMEnSolver[T: ArrayLike, S: LocalLinSolverResult]:
         strategy: SweepingStrategy = SweepingStrategy(),
         decomposition: MatrixDecomposition = SVDecomposition(max_rank=2),
         optimizer: OptimizeKind = DEFAULT_OPTIMIZER,
+        random: Optional[tuple[Literal["uniform", "normal"], int]] = None,
     ) -> None:
         self.solver = deepcopy(solver)
         self.strategy = strategy
         self.optimizer = deepcopy(optimizer)
         self.decomposition = deepcopy(decomposition)
+        self.random = random
         self._maps = maps
         self._rhs = deepcopy(rhs)
         self._rhs_gen = self._get_gen(rhs.shape)
@@ -90,13 +88,14 @@ class AMEnSolver[T: ArrayLike, S: LocalLinSolverResult]:
         device, dtype = get_device_dtype([guess])
         decomp = TensorDecomposition(self.decomposition)
 
-        map_gens = [lin_map(guess) for lin_map in self._maps]
+        map_gens = [lin_map(guess, guess) for lin_map in self._maps]
         rhs_gen = self._rhs_gen(guess, self._rhs)
         gen_type = GeneratorCallableType.FULL
 
         loc_res = None
         direc = Direction.TO_RIGHT
         idx = -1
+        mat = ImplicitMatrix[T]()
         try:
             while True:
                 lrange = yield loc_res  # type: ignore
@@ -113,17 +112,27 @@ class AMEnSolver[T: ArrayLike, S: LocalLinSolverResult]:
                 idx = lrange.begin
 
                 guess.normalize(idx)
-                funcs = [gen.send((lrange, gen_type)) for gen in map_gens]
-                func = lambda x: sum((f(x) for f in funcs), start=xp.zeros_like(x))
+                funcs = [
+                    gen.send((lrange, lrange, gen_type)) for gen in map_gens
+                ]
+                mat.forward = lambda x: sum((f.forward(x) for f in funcs), start=xp.zeros_like(x))
+                mat.adjoint = lambda x: sum((f.adjoint(x) for f in funcs), start=xp.zeros_like(x))
+                mat.diagonal = (
+                    (lambda: sum((f.diagonal() for f in funcs[1:]), start=funcs[0].diagonal()))
+                    if all(f.diagonal is not None for f in funcs)
+                    else None
+                )
                 lrhs = rhs_gen.send(((lrange, gen_type)))
-                loc_res = self.solver(func, lrhs, guess.data[idx])
+                loc_res = self.solver(mat, lrhs, guess.data[idx]) # type: ignore
                 tmp = loc_res.array
 
                 if direc == Direction.TO_RIGHT:
                     num_left = len(tmp.shape) - 1
                     lops = []
                     for gen in map_gens:
-                        op_data = gen.send((lrange, GeneratorCallableType.LEFT))(tmp)
+                        op_data = gen.send(
+                            (lrange, lrange, GeneratorCallableType.LEFT)
+                        ).forward(tmp)
                         op_data = xp.reshape(
                             op_data, (*tmp.shape[:-1], prod(op_data.shape[num_left:]))
                         )
@@ -167,7 +176,9 @@ class AMEnSolver[T: ArrayLike, S: LocalLinSolverResult]:
                     num_right = len(tmp.shape) - 1
                     lops = []
                     for gen in map_gens:
-                        op_data = gen.send((lrange, GeneratorCallableType.RIGHT))(tmp)
+                        op_data = gen.send(
+                            (lrange, lrange, GeneratorCallableType.RIGHT)
+                        ).forward(tmp)
                         op_data = xp.reshape(
                             op_data, (prod(op_data.shape[:-num_right]), *tmp.shape[1:])
                         )

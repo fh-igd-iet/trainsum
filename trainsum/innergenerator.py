@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Generator, Sequence
 from types import NoneType
 from copy import deepcopy
@@ -39,8 +35,9 @@ class InnerGenerator:
         contr: EinsumContraction,
         target: int,
         optimizer: OptimizeKind = DEFAULT_OPTIMIZER,
+        conjugate_target: bool = False,
     ) -> None:
-        if contr.result_shape is not None or contr.full_result_shape is not None:
+        if contr.equation.result != "":
             raise ValueError(
                 "InnerGenerator requires an EinsumContraction without result."
             )
@@ -54,7 +51,8 @@ class InnerGenerator:
         ref = self._contr.operand_shapes[self._target]
         res = contains(self._contr.operation_shape, ref)
         self._cmap = res.core_idxs
-        self._env = Environment(contr)
+        self._conjugate = (target,) if conjugate_target else ()
+        self._env = Environment(contr, conjugate=self._conjugate)
         self._exprs = {}
         self._inp = None
 
@@ -103,12 +101,12 @@ class InnerGenerator:
                 if calc_expr:
                     self._expression(lrange, gtype, *shapes)
                     loc, expr = self._exprs[lrange, gtype]
-                    tns = loc.get_data(*ops, idx_map=self._inp.idx_map)
+                    tns = loc.get_data(*ops, idx_map=self._inp.idx_map, conjugate=self._conjugate)
                 else:
                     if (lrange, gtype) not in self._exprs:
                         self._expression(lrange, gtype, *shapes)
                     loc, expr = self._exprs[lrange, gtype]
-                    tns = loc.get_data(*ops, idx_map=self._inp.idx_map)
+                    tns = loc.get_data(*ops, idx_map=self._inp.idx_map, conjugate=self._conjugate)
 
                 if gtype == GeneratorCallableType.FULL:
                     data = expr(env_data.left, *tns, env_data.right)

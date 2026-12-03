@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from .storagetensor import StorageTensor
 from .backend import (
     Device,
@@ -72,6 +68,13 @@ class ValueSet[T: ArrayLike]:
         self._data.add_to_dim(1, added)
         self._data[:, -added:] = vals
         return added
+
+    def contains(self, vals: T) -> bool:
+        """Return whether a single value is already present in the set."""
+        if vals.ndim != 1:
+            raise ValueError("Expected a one-dimensional value.")
+        self._check_vals(vals[:, None])
+        return tuple(int(val) for val in vals) in self._set
 
     def _check_vals(self, vals: ArrayLike) -> None:
         xp = namespace_of_arrays(vals)

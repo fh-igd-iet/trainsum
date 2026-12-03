@@ -16,7 +16,8 @@ class TestIO(unittest.TestCase):
         self.sizes = [(120,), (256, 18), (280,), (1024, 20)]
         self.modes = ("block", "interleaved")
 
-        os.mkdir(f"{path}/data")
+        if not os.path.exists(f"{path}/data"):
+            os.mkdir(f"{path}/data")
         self.file = h5py.File("data/test_io.h5", "w")
 
     def tearDown(self) -> None:

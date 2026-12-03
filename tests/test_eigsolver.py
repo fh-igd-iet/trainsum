@@ -2,6 +2,7 @@ import unittest
 from itertools import product
 
 from trainsum import TrainSum
+from trainsum.implicitmatrix import ImplicitMatrix
 from utils import backends, get_grid, get_idxs, assert_relative_error_less
 
 
@@ -22,7 +23,10 @@ class TestEigsolver(unittest.TestCase):
             guess = xp.asarray([1.0 + 0.0j, 0.25 + 0.5j], dtype=ctype)
 
             solver = ts.lanczos(subspace=2, nsteps=2, eps=1e-12)
-            res = solver(lambda vec: mat @ vec, guess)
+            imat = ImplicitMatrix()
+            imat.forward = lambda vec: mat @ vec
+            imat.adjoint = lambda vec: xp.conj(mat).T @ vec
+            res = solver(imat, guess)
             vals, vecs = xp.linalg.eigh(mat)
             exact_val = vals[0]
             exact_vec = vecs[:, 0]

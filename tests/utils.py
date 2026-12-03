@@ -126,11 +126,7 @@ def exact_toeplitz(xp, size: int, mode: str):
 
 
 def exact_slice_operator(xp, size: int, slc: slice):
-    start = 0 if slc.start is None else int(slc.start)
-    stop = size if slc.stop is None else int(slc.stop)
-    step = 1 if slc.step is None else int(slc.step)
-
-    cols = list(range(start, stop, step))
+    cols = list(range(*slc.indices(size)))
     exact = xp.zeros((len(cols), size))
     for row, col in enumerate(cols):
         exact[row, col] = 1.0

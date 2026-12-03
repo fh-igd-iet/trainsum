@@ -20,9 +20,7 @@ class TestDigit(unittest.TestCase):
         self.assertRaises(ValueError, Digit, 0, -1, 2, 1)
         self.assertRaises(ValueError, Digit, 0, 0, -1, 1)
         self.assertRaises(ValueError, Digit, 0, 0, 0, 1)
-        self.assertRaises(ValueError, Digit, 0, 0, 1, 1)
-        self.assertRaises(ValueError, Digit, 0, 0, 1, 0)
-        self.assertRaises(ValueError, Digit, 0, 0, 1, -1)
+        self.assertRaises(ValueError, Digit, 0, 0, 2, -1)
 
     def test_eq(self):
         for i in range(len(self.digits)):

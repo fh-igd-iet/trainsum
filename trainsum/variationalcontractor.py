@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from copy import deepcopy
 
 from .backend import ArrayLike
@@ -32,7 +28,7 @@ class VariationalContractor:
         decomposition: MatrixDecomposition = SVDecomposition(),
         strategy: SweepingStrategy = SweepingStrategy(),
     ) -> None:
-        if contr.result_shape is None or contr.full_result_shape is None:
+        if contr.equation.result == "":
             raise ValueError(
                 "Variational contractor cannot be used for full ccontractions. Use FullContractor instead."
             )
@@ -52,10 +48,13 @@ class VariationalContractor:
         lvec = local_vector(guess, self.decomposition)
         data = xp.zeros(0)
         gen_type = GeneratorCallableType.FULL
+        lrange = None
         try:
             for _, lrange in self.strategy(guess.shape):
                 lvec.send((lrange, data))
                 data = igen.send((lrange, gen_type))
+            if lrange is not None:
+                lvec.send((lrange, data))
         finally:
             igen.close()
             lvec.close()
@@ -80,4 +79,4 @@ class VariationalContractor:
         new_op_shape_dims = [dim_map[dim] for dim in contr.operation_shape.dims]
         op_shape = change_dims(contr.operation_shape, new_op_shape_dims)
         contr = EinsumContraction(eq, op_shape)
-        return InnerGenerator(contr, 0, optimizer)
+        return InnerGenerator(contr, 0, optimizer, conjugate_target=True)

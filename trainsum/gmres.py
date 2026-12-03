@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Any, Callable, Optional
 from dataclasses import dataclass
 from copy import deepcopy
@@ -12,6 +8,7 @@ from .backend import ArrayLike, Device, DType, namespace_of_arrays, size, to_dev
 from .utils import check_pos, check_non_neg
 from .matrixleastsquares import MatrixLeastSquares
 from .lstsqsolver import LstsqSolver
+from .implicitmatrix import ImplicitMatrix
 
 
 class GMRESData[T: ArrayLike]:
@@ -68,7 +65,7 @@ class GMRES:
         super().__setattr__(name, value)
 
     def __call__[T: ArrayLike](
-        self, mat: Callable[[T], T], rhs: T, guess: Optional[T] = None, /
+        self, mat: ImplicitMatrix, rhs: T, guess: Optional[T] = None, /
     ) -> GMRESResult[T]:
         """
         Solve the linear system with mat being a linear operator and rhs being the right hand side of
@@ -85,7 +82,7 @@ class GMRES:
         data = GMRESData[T](self.subspace, guess)
 
         for _ in range(self.nsteps):
-            residual = self._arnoldi_cycle(mat, rhs, data)
+            residual = self._arnoldi_cycle(mat.forward, rhs, data)
             residuals.append(residual)
             if residuals[-1] <= self.eps:
                 break
@@ -123,7 +120,9 @@ class GMRES:
         idx = 0
         for i in range(subspace):
             # Modified Gram-Schmidt to build Arnoldi basis
-            self._gram_schmidt(mat, data, hess, i)
+            norm = self._gram_schmidt(mat, data, hess, i)
+            if norm == 0.0:
+                break
 
             # Apply all previous Givens rotations to new column i
             for j in range(i):
@@ -152,11 +151,14 @@ class GMRES:
         y = self.solver(hess[:idx, :idx], g[:idx])
         y = to_device(y, data.device)
         guess += xp.tensordot(y, basis[:idx, :], axes=[[0], [0]])
+        
+        r = rhs - mat(guess)
+        res_norm = float(abs(xp.sqrt(xp.sum(xp.conj(r) * r))))
         return res_norm
 
     def _gram_schmidt[T: ArrayLike](
         self, mat: Callable[[T], T], data: GMRESData[T], hess: T, idx: int
-    ) -> None:
+    ) -> float:
         xp = namespace_of_arrays(data.guess)
         basis = data.basis
         vec = mat(basis[idx, :])
@@ -167,6 +169,7 @@ class GMRES:
         hess[idx + 1, idx] = norm
         if norm > 0.0:
             basis[idx + 1, :] = vec / norm
+        return norm
 
     def _givens(self, a, b):
         """
@@ -197,3 +200,5 @@ class GMRES:
             raise ValueError("x0 and b must be on the same device.")
         if guess.dtype != rhs.dtype:
             raise ValueError("x0 and b must have the same dtype.")
+        if rhs.ndim == 0:
+            raise ValueError("rhs must be at least 1-dimensional.")

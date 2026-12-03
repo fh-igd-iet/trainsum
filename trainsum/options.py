@@ -1,8 +1,4 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
-from typing import Hashable, Literal, Any, Self, overload
+from typing import Hashable, Literal, Any, Optional, Self, overload, Callable
 from enum import Enum
 from copy import deepcopy
 import threading
@@ -11,6 +7,7 @@ from .backend import ArrayNamespace
 from .contractor import OptimizeKind, DEFAULT_OPTIMIZER
 from .direction import Direction
 from .matrixdecomposition import MatrixDecomposition
+from .localrange import LocalRange
 from .sweepingstrategy import SweepingStrategy
 from .matrixleastsquares import MatrixLeastSquares
 
@@ -167,11 +164,11 @@ class SketchingOptions(Options):
     """
 
     optimizer: OptimizeKind
-    sketch_stack_size: int
-    sketch_rank: int
-    sketch_seed: int | None
-    sketch_random_distribution: Literal["gaussian", "uniform", "stiefel"]
-    sketch_mode: Literal["flattened", "stacked"]
+    stack_size: int
+    rank: int
+    seed: int | None
+    random_distribution: Literal["gaussian", "uniform", "stiefel"]
+    mode: Literal["stacked"] = "stacked"
     direction: Direction
 
     def __init__(
@@ -179,21 +176,19 @@ class SketchingOptions(Options):
         *,
         namespace: ArrayNamespace,
         optimizer: OptimizeKind = DEFAULT_OPTIMIZER,
-        sketch_stack_size: int = 4,
-        sketch_rank: int = 6,
-        sketch_seed: int | None = None,
-        sketch_random_distribution: Literal[
+        stack_size: int = 4,
+        rank: int = 6,
+        seed: int | None = None,
+        random_distribution: Literal[
             "gaussian", "uniform", "stiefel"
         ] = "gaussian",
-        sketch_mode: Literal["flattened", "stacked"] = "stacked",
         direction: Direction = Direction.TO_RIGHT,
     ):
         self.optimizer = deepcopy(optimizer)
-        self.sketch_stack_size = sketch_stack_size
-        self.sketch_rank = sketch_rank
-        self.sketch_seed = sketch_seed
-        self.sketch_random_distribution = sketch_random_distribution
-        self.sketch_mode = sketch_mode
+        self.stack_size = stack_size
+        self.rank = rank
+        self.seed = seed
+        self.random_distribution = random_distribution
         self.direction = direction
         super().__init__(namespace, OptionType.EINSUM)
 
@@ -209,6 +204,8 @@ class CrossOptions[T: MatrixLeastSquares](Options):
     eps: float
     #: Least squares solver for solving the local problems in the cross interpolation.
     solver: T
+    #: Callback function for monitoring the progress of the cross interpolation.
+    callback: Optional[Callable[[LocalRange, float], None]]
 
     def __init__(
         self,
@@ -217,10 +214,12 @@ class CrossOptions[T: MatrixLeastSquares](Options):
         strategy: SweepingStrategy,
         eps: float,
         solver: T,
+        callback: Optional[Callable[[LocalRange, float], None]] = None,
     ):
         self.solver = deepcopy(solver)
         self.eps = deepcopy(eps)
         self.strategy = deepcopy(strategy)
+        self.callback = callback
         super().__init__(namespace, OptionType.CROSS)
 
 

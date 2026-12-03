@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Literal, Optional
 from dataclasses import dataclass
 
@@ -96,8 +92,9 @@ class EinsumExpression[T: ArrayLike]:
 
         eq = EinsumEquation(equation, *get_shapes(*operands))
         contr = EinsumContraction(eq, result=result_shape)
+        object.__setattr__(self, "result_shape", contr.result_shape)
 
-        if contr.result_shape is None:
+        if contr.equation.result == "":
             full_expr = FullContractor(contr, optimizer=optimizer)
             full_expr.calc_expressions(*operands)
             object.__setattr__(self, "_expr", full_expr)
@@ -175,7 +172,8 @@ class EinsumExpression[T: ArrayLike]:
             expr.calc_expressions(guess_shape, *operands)
             object.__setattr__(self, "_expr", (decomp_expr, expr))
 
-    def __call__(self, *operands: TrainBase[T]) -> float | complex | TrainBase[T]:
+
+    def __call__(self, *operands: TrainBase[T]) -> TrainBase[T]:
         if isinstance(self._expr, tuple):
             return self._expr[1](self._expr[0](*operands), *operands)
         return self._expr(*operands)

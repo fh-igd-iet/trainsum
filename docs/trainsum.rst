@@ -38,6 +38,8 @@ Construction
    TrainSum.polyval
    TrainSum.shift
    TrainSum.toeplitz
+   TrainSum.rand
+   TrainSum.randn
    TrainSum.tensortrain
 
 Binary Tensor Trains
@@ -46,6 +48,13 @@ Binary Tensor Trains
 .. autosummary::
    :toctree: Trainsum/methods
    :nosignatures:
+
+   TrainSum.point
+   TrainSum.region
+
+   TrainSum.slice_vector
+   TrainSum.slice_operator
+   TrainSum.convolution_operator
 
    TrainSum.linear_integer_equation
    TrainSum.modulo_integer_equation
@@ -92,11 +101,15 @@ Solver
    :toctree: Trainsum/methods
    :nosignatures:
 
+   TrainSum.cg
    TrainSum.gmres
    TrainSum.lanczos
+   TrainSum.davidson
    TrainSum.linear_map
    TrainSum.eigsolver
+   TrainSum.generalized_eigsolver
    TrainSum.linsolver
+   TrainSum.lsqr
 
 Operations
 ----------
@@ -112,6 +125,7 @@ Operations
    TrainSum.einsum_expression
    TrainSum.evaluate
    TrainSum.evaluate_expression
+   TrainSum.parallel_cross_interpolate
 
 Context Manager
 ---------------
@@ -123,6 +137,7 @@ Context Manager
    TrainSum.exact
    TrainSum.decomposition
    TrainSum.variational
+   TrainSum.sketching
    TrainSum.cross
    TrainSum.evaluation
    TrainSum.set_options

@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Optional, Sequence, Generator
 from types import NoneType
 from dataclasses import dataclass
@@ -23,8 +19,8 @@ class EinsumContraction(SequenceOf[LocalContraction]):
     equation: EinsumEquation
     operation_shape: TrainShape
     operand_shapes: Sequence[TrainShape]
-    full_result_shape: NoneType | TrainShape
-    result_shape: NoneType | TrainShape
+    full_result_shape: TrainShape
+    result_shape: TrainShape
 
     def __init__(
         self,
@@ -56,7 +52,7 @@ class EinsumContraction(SequenceOf[LocalContraction]):
         train_syms = [_train_symbols(op, digit_sym_map, sgen) for op in trains]
 
         locs = []
-        is_none = full_res_shape is None
+        is_none = eq.result == ""
         first_left, last_right = next(sgen), next(sgen)
         for i in range(len(op_shape)):
             lcontr = LocalContraction()

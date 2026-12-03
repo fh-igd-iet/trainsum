@@ -2,12 +2,15 @@
 requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
+[tool.setuptools.packages.find]
+include = ["trainsum", "trainsum.*"]
+
 [project]
 name = "trainsum"
 description = "A Python package for dealing with quantics tensor trains"
 readme = "README.rst"
 
-version = "0.0.4"
+version = "0.0.6"
 authors = [
   { name = "Paul Haubenwallner" },
 ]
@@ -15,11 +18,14 @@ authors = [
 requires-python = ">=3.14"
 dependencies = [
     "numpy",
+    "scipy",
     "h5py",
     "array_api_compat",
     "opt_einsum",
-    "pulp[glpk]"
+    "threadpoolctl",
 ]
+
+optional-dependencies = {"pulp" = ["pulp[glpk]",]}
 
 classifiers = [
     "Programming Language :: Python :: 3",

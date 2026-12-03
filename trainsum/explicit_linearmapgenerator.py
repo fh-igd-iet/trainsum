@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Callable, Generator
 from copy import deepcopy
 
@@ -20,6 +16,7 @@ from .utils import shape_map, get_shapes, check_operand_shapes
 from .contractorinput import ContractorInput
 from .generatorcallabletype import GeneratorCallableType
 from .contains import contains
+from .implicitmatrix import ImplicitMatrix
 
 
 class ExplicitLinearMapGenerator[T: ArrayLike]:
@@ -34,7 +31,7 @@ class ExplicitLinearMapGenerator[T: ArrayLike]:
     _ref_shape: TrainShape
     _exprs: dict[
         tuple[LocalRange, GeneratorCallableType],
-        tuple[LocalContraction, ArrayContractor, ArrayContractor],
+        tuple[LocalContraction, ArrayContractor, ArrayContractor, ArrayContractor],
     ]
 
     def __init__(
@@ -62,7 +59,11 @@ class ExplicitLinearMapGenerator[T: ArrayLike]:
 
     def __call__(
         self, *ops: TrainBase[T], expr: bool = False
-    ) -> Generator[Callable[[T], T], tuple[LocalRange, GeneratorCallableType]]:
+    ) -> Generator[
+        Callable[[T], T],
+        tuple[LocalRange, LocalRange, GeneratorCallableType]
+        | tuple[LocalRange, GeneratorCallableType],
+    ]:
         gen = self._gen(*ops, calc_expr=expr)
         next(gen)  # warm up
         return gen
@@ -92,30 +93,43 @@ class ExplicitLinearMapGenerator[T: ArrayLike]:
 
     def _gen(
         self, *ops: TrainBase[T], calc_expr: bool = False
-    ) -> Generator[Callable[[T], T], tuple[LocalRange, GeneratorCallableType]]:
+    ) -> Generator[
+        ImplicitMatrix[T],
+        tuple[LocalRange, LocalRange, GeneratorCallableType]
+        | tuple[LocalRange, GeneratorCallableType],
+    ]:
         ops_ = list(ops)
-        guess = ops_.pop(self._target)
-        ops_ = [guess, *ops_, guess]
+        guess = ops_.pop(self._target + 1)
+        ops_.append(guess)
         shapes = get_shapes(*ops_)
         if self._inp is None:
             self._inp = ContractorInput(*shapes)
         self._inp.check_operands(*ops_)
 
         env_gen = self._env(*ops_)
-        func = lambda x: x
+        mat = ImplicitMatrix[T]()
         try:
             while True:
-                lrange, mtype = yield func
+                request = yield mat
+                if len(request) == 2:
+                    lrange, mtype = request
+                else:
+                    lrange, rrange, mtype = request
+                    if lrange != rrange:
+                        raise NotImplementedError(
+                            "Explicit linear maps require identical input and output ranges."
+                        )
                 if not mtype == GeneratorCallableType.FULL:
                     raise Exception("Only FULL allowed here")
                 if calc_expr or lrange not in self._exprs:
                     self._expression(lrange, mtype, *shapes)
                 env_data = env_gen.send(lrange)
-                tcontr, mat_expr, map_expr = self._exprs[lrange, mtype]
+                tcontr, mat_expr, map_expr, adjoint_map_expr = self._exprs[lrange, mtype]
                 tns = tcontr.get_data(*ops_, idx_map=self._inp.idx_map)
 
-                mat = mat_expr(env_data.left, *tns, env_data.right)
-                func = lambda x: map_expr(mat, x)
+                tmp = mat_expr(env_data.left, *tns, env_data.right)
+                mat.forward = lambda x: map_expr(tmp, x)
+                mat.adjoint = lambda x: adjoint_map_expr(tmp, x)
         finally:
             env_gen.close()
 
@@ -180,7 +194,13 @@ class ExplicitLinearMapGenerator[T: ArrayLike]:
         map_tns = [mat_shape, inp_shape]
         map_expr = ArrayContractor(map_eq, *map_tns, optimizer=self.optimizer)
 
-        self._exprs[lrange, mtype] = tcontr, mat_expr, map_expr
+        adjoint_map_eq = f"{map_str},{res_str}->{inp_str}"
+        adjoint_map_tns = [mat_shape, [smap[char] for char in str(res_str)]]
+        adjoint_map_expr = ArrayContractor(
+            adjoint_map_eq, *adjoint_map_tns, optimizer=self.optimizer
+        )
+
+        self._exprs[lrange, mtype] = tcontr, mat_expr, map_expr, adjoint_map_expr
 
     def _transform_range(self, lrange: LocalRange) -> LocalRange:
         lbegin, lend = self._lcmap[lrange.begin], self._lcmap[lrange.end - 1] + 1

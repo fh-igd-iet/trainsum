@@ -9,13 +9,18 @@ Installation
 .. code-block:: bash
 
    pip install trainsum
+   pip install trainsum[pulp]  # for linear optimization with PuLP
 
 The dependencies are:
     - numpy
     - array_api_compat
     - opt_einsum
     - h5py
-    - pulp[glpk]
+    - scipy
+    - threadpoolctl
+
+PuLP is an optional dependency for linear optimization that can use multiple backends like GLPK or HiGHS.
+
 
 Importing the library
 ---------------------
@@ -41,7 +46,7 @@ With **trainsum** this can be simply done via
 
 .. code-block:: python3 
 
-   dim = ts.dimension(20)
+   dim = ts.dimension(20),
 
 where :math:`20` is factorized into :math:`2\cdot 2\cdot 5\cdot` using the prime factorization.
 We can also explicitly specify the factorization by passing a list of integers to :meth:`~trainsum.trainsum.TrainSum.dimension`

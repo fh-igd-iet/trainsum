@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Generator, Optional, Sequence, Callable
 from copy import deepcopy
 from string import ascii_lowercase
@@ -24,6 +20,7 @@ from .contractor import OptimizeKind, DEFAULT_OPTIMIZER
 from .generatorcallabletype import GeneratorCallableType
 from .operationspace import einsum_operation_shape
 from .einsumcontraction import EinsumContraction
+from .implicitmatrix import ImplicitMatrix
 
 
 class EigSolver[T: ArrayLike, S: LocalEigSolverResult]:
@@ -93,7 +90,7 @@ class EigSolver[T: ArrayLike, S: LocalEigSolverResult]:
         #    [igen.calc_expressions(self.strategy, guess.shape, state.shape) for igen, state in zip(inner_generators, states)]
 
         lvec = local_vector(guess, self.decomposition)
-        map_gens = [lin_map(guess, expr=expr) for lin_map in self._maps]
+        map_gens = [lin_map(guess, guess,expr=expr) for lin_map in self._maps]
         inner_gens = [
             igen(guess, state, expr=expr)
             for igen, state in zip(inner_generators, states)
@@ -102,14 +99,18 @@ class EigSolver[T: ArrayLike, S: LocalEigSolverResult]:
 
         loc_res = None
         data = xp.empty(0)
+        mat = ImplicitMatrix[T]()
         try:
             while True:
                 lrange = yield loc_res  # type: ignore
                 vec = lvec.send((lrange, data))
-                funcs = [gen.send((lrange, gen_type)) for gen in map_gens]
-                func = lambda x: sum((f(x) for f in funcs[1:]), start=funcs[0](x))
+                funcs = [
+                    gen.send((lrange, lrange, gen_type)) for gen in map_gens
+                ]
+                mat.forward = lambda x: sum((f.forward(x) for f in funcs[1:]), start=funcs[0].forward(x))
+                mat.adjoint = lambda x: sum((f.adjoint(x) for f in funcs[1:]), start=funcs[0].adjoint(x))
                 lstates = [gen.send((lrange, gen_type)) for gen in inner_gens]
-                loc_res = self.solver(func, vec, lstates)  # type: ignore
+                loc_res = self.solver(mat, vec, states=lstates) # type: ignore
                 if callback is not None:
                     if callback(lrange, loc_res):
                         break

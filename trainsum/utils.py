@@ -1,8 +1,4 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
-from typing import Sequence, Generator, Any
+from typing import Optional, Sequence, Generator, Any, overload
 from itertools import product
 import opt_einsum as oe
 
@@ -14,7 +10,8 @@ from .backend import (
     device,
     size,
 )
-from .trainshape import TrainShape
+from .dimension import Dimension
+from .trainshape import TrainShape, trainshape
 from .trainbase import TrainBase
 from .localcontraction import LocalContraction
 
@@ -58,8 +55,9 @@ def shape_map(
     return smap
 
 
-def namespace_of_trains[T: ArrayLike](*trains: TrainBase[T]) -> ArrayNamespace[T]:
-    return namespace_of_arrays(*(train.data[0] for train in trains))
+def namespace_of_trains[T: ArrayLike](*ops: T | TrainBase[T]) -> ArrayNamespace[T]:
+    tmp = [op.data[0] if isinstance(op, TrainBase) else op for op in ops]
+    return namespace_of_arrays(*tmp)
 
 
 def get_shapes(*operands: TrainShape | TrainBase) -> Sequence[TrainShape]:
@@ -71,6 +69,60 @@ def inner[T: ArrayLike](ar1: T, ar2: T) -> float | complex:
     if xp.isdtype(res.dtype, "complex floating"):
         return complex(res)
     return float(res)
+
+
+def einsum_shapes(equation: str, *ops: tuple[int,...] | TrainShape) -> Sequence[TrainShape]:
+    op_strs = equation.split("->")[0].split(",")
+    dims = {}
+    shapes: list = [None] * len(ops)
+    for i, (op_str, op) in enumerate(zip(op_strs, ops)):
+        if isinstance(op, TrainShape):
+            for op_char, dim in zip(op_str, op.dims):
+                dims[op_char] = Dimension([d.base for d in dim])
+            shapes[i] = op
+
+    for i, (op_str, op) in enumerate(zip(op_strs, ops)):
+        if not isinstance(op, TrainShape):
+            for op_char, size in zip(op_str, op):
+                if op_char not in dims:
+                    dims[op_char] = Dimension([size])
+            shapes[i] = trainshape(*[dims[c] for c in op_str], mode="full")
+
+    return shapes
+
+
+@overload
+def arrays_to_train[T: ArrayLike](
+    op: T | TrainBase,
+    shape: TrainShape, /
+) -> TrainBase[T]: ...
+@overload
+def arrays_to_train[T: ArrayLike](
+    ops: Sequence[T | TrainBase],
+    shapes: TrainShape | Sequence[TrainShape], /
+) -> Sequence[TrainBase[T]]: ...
+#
+def arrays_to_train[T: ArrayLike](
+    ops: T | TrainBase | Sequence[T | TrainBase],
+    shapes: TrainShape | Sequence[TrainShape], /
+) -> TrainBase[T] | Sequence[TrainBase[T]]:
+    op_seq, shape_seq = isinstance(ops, Sequence), isinstance(shapes, Sequence)
+    if not op_seq and not shape_seq:
+        return _transform(ops, shapes) # type: ignore
+    elif op_seq:
+        if isinstance(shapes, TrainShape):
+            shapes = [shapes] * len(ops) # type: ignore
+        return [_transform(op, shape) for op, shape in zip(ops, shapes)] # type: ignore
+    else:
+        raise ValueError("Wrong inputs.")
+
+def _transform[T: ArrayLike](op: T | TrainBase[T], shape: TrainShape) -> TrainBase[T]:
+    if isinstance(op, TrainBase):
+        return op
+    xp = namespace_of_arrays(op)
+    size = [d.base for dgts in shape.digits for d in dgts]
+    nop = xp.reshape(op, (1, *size, 1))
+    return TrainBase(shape, [nop])
 
 # ------------------------------------------------------------------------------------
 # typing stuff
@@ -109,10 +161,14 @@ def check_non_neg(msg: str, value: int | float):
         raise ValueError(f"{msg} must be a positive, got {value}")
 
 
-def symbol_generator() -> Generator[str]:
+def symbol_generator(vals: Optional[set[str]] = None) -> Generator[str]:
+    if vals is None:
+        vals = set()
     idx = 0
     while True:
-        yield oe.get_symbol(idx)
+        sym = oe.get_symbol(idx)
+        if sym not in vals:
+            yield sym
         idx += 1
 
 

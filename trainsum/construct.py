@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Callable, overload, Optional
 
 from .backend import ArrayLike, ArrayNamespace
@@ -39,9 +35,11 @@ def construct[T: ArrayLike](
             )
         opts = get_options(xp, OptionType.CROSS)
         cross = CrossInterpolation(
-            solver=opts.solver, strategy=opts.strategy, eps=opts.eps
+            solver=opts.solver,
+            strategy=opts.strategy,
+            eps=opts.eps,
         )
-        return cross(xp, data, shape, start_idxs)
+        return cross(xp, data, shape, start_idxs, opts.callback)
     else:
         sgen = symbol_generator()
         chars = "".join(next(sgen) for _ in range(len(shape.dims)))

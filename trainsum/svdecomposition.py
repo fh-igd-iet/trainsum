@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Any
 from dataclasses import dataclass
 from .backend import ArrayLike, namespace_of_arrays
@@ -27,6 +23,7 @@ class SVDecomposition[T: ArrayLike]:
 
     max_rank: int = 50
     cutoff: float = 0.0
+    relative: bool = False
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name == "max_rank" and value is not None:
@@ -57,7 +54,10 @@ class SVDecomposition[T: ArrayLike]:
             )
 
         u, s, vh = xp.linalg.svd(mat, full_matrices=False)
-        numel = max(1, min(int(xp.sum(s > self.cutoff)), self.max_rank))
+        if not self.relative:
+            numel = max(1, min(int(xp.sum(s > self.cutoff)), self.max_rank))
+        else:
+            numel = max(1, min(int(xp.sum(s > self.cutoff * s[0])), self.max_rank))
         return u[...,:numel], s[...,:numel], vh[...,:numel,:]
 
     def left_shape(

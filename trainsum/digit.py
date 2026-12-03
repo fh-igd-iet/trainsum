@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from __future__ import annotations
 from typing import Sequence
 from dataclasses import dataclass
@@ -41,8 +37,8 @@ class Digit:
     def _check_input(self, idx: int, base: int, factor: int) -> None:
         if factor < 1:
             raise ValueError(f"Factor must be positive, but got {factor}")
-        if base < 2:
-            raise ValueError(f"Base must be greater one, but got {base}")
+        if base < 1:
+            raise ValueError(f"Base must be positive, but got {base}")
         if idx < 0:
             raise ValueError(f"Index must be positive, but got {idx}")
 

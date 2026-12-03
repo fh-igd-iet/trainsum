@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Literal, Optional, Sequence, overload
 from types import NoneType
 from copy import deepcopy
@@ -99,18 +95,42 @@ class TrainShape:
         idx = transform_index(idx, len(self))
         return [d.base for d in self._digits[idx]]
 
+    def core_shape(self, idx: int) -> tuple[int, ...]:
+        """Get the shape of the core at index idx."""
+        idx = transform_index(idx, len(self))
+        return (self.left_rank(idx), *self.middle(idx), self.right_rank(idx))
+
     def reverse(self) -> TrainShape:
         """return a new TrainShape with reversed order of cores and digits."""
         cores = [list(reversed(digits)) for digits in reversed(self._digits)]
         ranks = list(reversed(self._ranks))
         return TrainShape(self._dims, cores, ranks)
 
-    def extend(self, *shapes: TrainShape) -> None:
-        all_dims = list(self._dims)
-        all_digits = list(self._digits)
-        all_ranks = list(self._ranks)
+    def extend(self, *shapes: int | tuple[int,...] | TrainShape) -> TrainShape:
+        """Return a new TrainShape with the given shapes appended to the current shape."""
+        new_shape = self._get_shape(self, *shapes)
+        return new_shape
 
+    def prepend(self, *shapes: int | tuple[int,...] | TrainShape) -> TrainShape:
+        """Return a new TrainShape with the given shapes prepended to the current shape."""
+        new_shape = self._get_shape(*shapes, self)
+        return new_shape
+
+    def _get_shape(self, *shapes: int | tuple[int,...] | TrainShape) -> TrainShape:
+        new_shapes = []
         for shape in shapes:
+            if isinstance(shape, TrainShape):
+                new_shapes.append(shape)
+            else:
+                if isinstance(shape, int):
+                    shape = (shape,)
+                dims = [Dimension([d]) for d in shape]
+                new_shapes.append(trainshape(*dims, mode="full"))
+        all_dims = []
+        all_digits = []
+        all_ranks = []
+
+        for shape in new_shapes:
             # copy shape and dimensions
             dims = [Dimension([d.base for d in dim]) for dim in shape.dims]
             shape = change_dims(shape, dims)
@@ -118,10 +138,45 @@ class TrainShape:
             all_dims.extend(dims)
             all_digits.extend(shape.digits)
             all_ranks.extend([1, *shape.ranks])
+        all_ranks.pop(0)
 
-        self._dims = all_dims
-        self._digits = all_digits
-        self._ranks = all_ranks
+        return TrainShape(all_dims, all_digits, all_ranks)
+
+    def flatten(self, idxs: Sequence[int]) -> TrainShape:
+        """"Flatten the dimensions of the shape at the given indices."""
+        idxs = [transform_index(idx, len(self._dims)) for idx in idxs]
+        if len(idxs) < 0:
+            return deepcopy(self)
+        elif len(set(idxs)) != len(idxs):
+            raise ValueError("Indices must be distinct.")
+        elif any(idx < 0 or idx >= len(self._dims) for idx in idxs):
+            raise ValueError(
+                f"Indices must be between 0 and {len(self._dims) - 1}, but got {idxs}."
+            )
+        min_idx = min(idxs)
+
+        ndims = []
+        dmap = {}
+        for i, dim in enumerate(self._dims):
+            if i not in idxs:
+                ndims.append(dim)
+                dmap.update({d: d for d in dim})
+
+        bases = []
+        for idx in idxs:
+            bases.extend(d.base for d in self._dims[idx])
+        ndim = Dimension(bases)
+        ndims.insert(min_idx, ndim)
+
+        old_digits = iter(d for idx in idxs for d in self._dims[idx])
+        new_digits = iter(d for d in ndim)
+        dmap.update({old: new for old, new in zip(old_digits, new_digits)})
+
+        ndigits = []
+        for dgts in self._digits:
+            ndigits.append([dmap[d] for d in dgts if d in dmap])
+        return TrainShape(ndims, ndigits, self._ranks)
+
 
     def permute_dims(self, order: Sequence[int]) -> None:
         """Permute the dimensions of the shape according to the given order."""
@@ -134,6 +189,14 @@ class TrainShape:
                 f"Indices in order must be between 0 and {len(self._dims) - 1}."
             )
         self._dims = [self._dims[i] for i in order]
+
+    def digit_position(self, digit: Digit) -> tuple[int, int]:
+        """Get the position of the digit in the shape as (core_index, digit_index)."""
+        for core_idx, core in enumerate(self._digits):
+            for digit_idx, d in enumerate(core):
+                if d == digit:
+                    return (core_idx, digit_idx)
+        raise ValueError(f"Digit {digit} not found in shape.")
 
     # ------------------------------------------------------------------------
     # magic stuff
@@ -221,19 +284,27 @@ def change_dims(shape: TrainShape, dims: Sequence[Dimension]) -> TrainShape:
 
 
 @overload
+def trainshape(*dims: TrainShape) -> TrainShape: ...
+@overload
 def trainshape(*dims: Dimension, digits: Sequence[Digits]) -> TrainShape: ...
 @overload
 def trainshape(
-    *dims: int | Dimension,
+    *dims: int | Sequence[int] | Dimension,
     mode: Literal["full", "block", "interleaved", "interleaved_rear"] = "block",
 ) -> TrainShape: ...
 # implementation
 def trainshape(
-    *dims: int | Dimension,
+    *dims: int | Sequence[int] | Dimension | TrainShape,
     mode: Literal["full", "block", "interleaved", "interleaved_rear"] = "block",
     digits: Optional[Sequence[Digits]] = None,
 ) -> TrainShape:
-    dims = tuple([Dimension(dim) if isinstance(dim, int) else dim for dim in dims])
+    if not isinstance(dims, (int, Dimension)) and isinstance(dims[0], TrainShape):
+        shape = dims[0]
+        for s in dims[1:]:
+            assert isinstance(s, TrainShape), "All arguments must be TrainShape instances."
+            shape = shape.extend(s)
+        return shape
+    dims = tuple([Dimension(dim) if not isinstance(dim, Dimension) else dim for dim in dims]) # type: ignore
     if digits is not None:
         return TrainShape(dims, digits)
     if mode == "block":

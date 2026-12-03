@@ -1,14 +1,10 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Sequence
 from math import prod
-import pulp as pl
+from functools import lru_cache
 
 from .backend import ArrayNamespace, ArrayLike, default_ftype
 from .dimension import Dimension
-from .integerequation import IntegerEquation, PulpSolver, PulpStandardSolver
+from .integerequation import IntegerEquation
 
 class RangeIntegerEquation(IntegerEquation):
     """
@@ -16,7 +12,6 @@ class RangeIntegerEquation(IntegerEquation):
     :math:`u_i` are the lower and upper bounds for the dimensions, respectively.
     """
 
-    _solver: PulpSolver
     _dims: tuple[Dimension, ...]
     _evaluated: tuple[tuple[None | int, ...], ...]
     _lower : tuple[int, ...]
@@ -28,14 +23,6 @@ class RangeIntegerEquation(IntegerEquation):
     _hash_val: int
     _eq_val: tuple[tuple[Dimension, ...], tuple[tuple[None | int, ...], ...], tuple[int, ...], tuple[int, ...]]
 
-
-    #: Solver for the linear programming problems.
-    @property
-    def solver(self) -> PulpSolver:
-        return self.solver
-    @solver.setter
-    def solver(self, value: PulpSolver) -> None:
-        self.solver = value
 
     #: Tuple of dimensions involved in the equation.
     @property
@@ -65,11 +52,9 @@ class RangeIntegerEquation(IntegerEquation):
             self,
             dims: tuple[Dimension, ...],
             lower: tuple[int, ...],
-            upper: tuple[int, ...],
-            solver: PulpSolver = PulpStandardSolver(msg=False)):
+            upper: tuple[int, ...]):
         if len(lower) != len(dims) or len(upper) != len(dims):
             raise ValueError("Number of bounds must match the number of dimensions.")
-        self._solver = solver
         self._dims = dims
         self._lower = lower
         self._upper = upper
@@ -174,8 +159,23 @@ class RangeIntegerEquation(IntegerEquation):
             self._solvable = self._solvable and solvable
             self._lower_solutions.append(self._to_idx(i, lower))
             self._upper_solutions.append(self._to_idx(i, upper))
-        self._eq_val = (self.dims, self._get_evaled(), self.lower, self.upper)
+
+        self._eq_val = (self.dims, self._get_evaled(), *self._target_bounds())
         self._hash_val = hash(self._eq_val)
+
+    def _target_bounds(self) -> tuple[tuple[int, ...], tuple[int, ...]]:
+        lower = []
+        upper = []
+        for i, (dim, evaled) in enumerate(zip(self.dims, self.evaluated)):
+            low, up = self.lower[i], self.upper[i]
+            for digit, ev in zip(dim, evaled):
+                if ev is None:
+                    continue
+                low -= digit.factor * ev
+                up -= digit.factor * ev
+            lower.append(max(0, low))
+            upper.append(min(0, up))
+        return tuple(lower), tuple(upper)
 
     def _to_idx(self, dim_idx: int, vals: Sequence[int]) -> int:
         bases = [digit.base for digit, ev in zip(self.dims[dim_idx], self.evaluated[dim_idx]) if ev is None]
@@ -188,37 +188,54 @@ class RangeIntegerEquation(IntegerEquation):
 
     def _upper_lower(self, idx: int) -> tuple[bool, list[int], list[int]]:
         dim, evaled = self.dims[idx], self.evaluated[idx]
+        lower = max(0, self.lower[idx])
+        upper = min(dim.size() - 1, self.upper[idx] - 1)
+        if lower > upper:
+            return False, [], []
 
-        def solve_problem(sense: int) -> tuple[bool, list[int]]:
-            variables = []
-            factors = []
-            offset = 0
-            problem = pl.LpProblem("RangeEquation", sense)
-            for digit, ev in zip(dim, evaled):
-                if ev is None:
-                    factors.append(digit.factor)
-                    variables.append(
-                        int(digit.factor)
-                        * problem.add_variable(
-                            f"x_{len(variables)}",
-                            lowBound=0,
-                            upBound=digit.base - 1,
-                            cat="Integer",
-                        )
-                    )
+        target_lower = [(lower // digit.factor) % digit.base for digit in dim]
+        target_upper = [(upper // digit.factor) % digit.base for digit in dim]
+
+        def find_extreme(minimize: bool) -> list[int] | None:
+            @lru_cache(maxsize=None)
+            def search(position: int, tight_lower: bool, tight_upper: bool):
+                if position == len(dim):
+                    return ()
+                digit = dim[position]
+                low = target_lower[position] if tight_lower else 0
+                high = target_upper[position] if tight_upper else digit.base - 1
+                if evaled[position] is not None:
+                    choices = (evaled[position],)
                 else:
-                    offset += digit.factor * ev
-            problem += pl.lpSum(variables), "Objective"
-            problem += pl.lpSum(variables) >= self.lower[idx] - offset, "LowerBound"
-            problem += pl.lpSum(variables) <= self.upper[idx] - offset - 1, "UpperBound"
-            res = problem.solve(self._solver)
-            solvable = res.has_solution
-            solution = [pl.value(var) // val for var, val in zip(variables, factors)]
-            return solvable, solution
+                    choices = range(low, high + 1)
+                    if not minimize:
+                        choices = reversed(choices)
+                for value in choices:
+                    if value < low or value > high:
+                        continue
+                    suffix = search(
+                        position + 1,
+                        tight_lower and value == target_lower[position],
+                        tight_upper and value == target_upper[position],
+                    )
+                    if suffix is not None:
+                        return (value, *suffix)
+                return None
 
-        lower_solvable, lower = solve_problem(pl.LpMinimize)
-        upper_solvable, upper = solve_problem(pl.LpMaximize)
-        return lower_solvable and upper_solvable, lower, upper
+            values = search(0, True, True)
+            if values is None:
+                return None
+            return [
+                value
+                for value, evaluated in zip(values, evaled)
+                if evaluated is None
+            ]
+
+        min_values = find_extreme(True)
+        max_values = find_extreme(False)
+        if min_values is None or max_values is None:
+            return False, [], []
+        return True, min_values, max_values
 
     def _get_evaled(self) -> tuple[tuple[bool, ...], ...]:
         evaled = []

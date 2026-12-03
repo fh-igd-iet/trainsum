@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Any, Sequence, overload
 from dataclasses import dataclass
 
@@ -51,6 +47,8 @@ class UniformGrid[T: ArrayLike]:
         object.__setattr__(self, "domains", domains)
         spacings = [
             self.domains[idx].diff / (self.dims[idx].size() - 1)
+            if self.dims[idx].size() > 1
+            else 0.0
             for idx in range(len(dims))
         ]
         object.__setattr__(self, "spacings", spacings)
@@ -66,7 +64,7 @@ class UniformGrid[T: ArrayLike]:
         self._check_input_tensor(idxs, int_type)
         coords = xp.zeros(idxs.shape, device=idxs.device)
         for i, (dim, domain) in enumerate(zip(self.dims, self.domains)):
-            vals = domain.diff / (dim.size() - 1) * idxs[i, :] + domain.lower
+            vals = self.spacings[i] * idxs[i, :] + domain.lower
             coords[i, ...] = vals
 
         return coords

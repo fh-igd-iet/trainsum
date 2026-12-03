@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Self, Callable, overload, Sequence, Optional, Any
 from types import EllipsisType
 from copy import deepcopy
@@ -9,7 +5,7 @@ from copy import deepcopy
 from .backend import ArrayLike, Device, DType, ArrayNamespace, get_index_dtype, size
 from .trainshape import TrainShape
 from .trainbase import TrainBase
-from .utils import symbol_generator, namespace_of_trains
+from .utils import namespace_of_trains
 
 from .full import full
 from .add import add
@@ -165,6 +161,18 @@ Should not be instantiated directly, but rather through the `tensortrain` functi
         return type(self)(base, copy_data=False)
 
     # ------------------------------------------------------------------------
+    # conversion to numbers
+
+    def __int__(self) -> int:
+        return int(self._base.to_number())
+
+    def __float__(self) -> float:
+        return float(self._base.to_number())
+
+    def __complex__(self) -> complex:
+        return complex(self._base.to_number())
+
+    # ------------------------------------------------------------------------
     # getter & setter
 
     @overload
@@ -206,10 +214,10 @@ Should not be instantiated directly, but rather through the `tensortrain` functi
                 "Invalid index shape. Must be either (ndim, N) or a tuple of length ndim."
             )
 
-        sgen = symbol_generator()
-        chars = "".join(next(sgen) for _ in range(len(self._base.shape.dims)))
-        eq = f"{chars}->{chars}"
-        return evaluate(eq, idxs, self._base)
+        #sgen = symbol_generator()
+        #chars = "".join(next(sgen) for _ in range(len(self._base.shape.dims)))
+        #eq = f"{chars}->{chars}"
+        return evaluate(idxs, self._base)
 
     def _get_cut(self, cut: tuple[IndexType, ...]) -> tuple[slice, ...]:
         nellps = sum(isinstance(val, EllipsisType) for val in cut)
@@ -242,9 +250,14 @@ Should not be instantiated directly, but rather through the `tensortrain` functi
         """Construct the full tensor from the tensor train."""
         return to_tensor(self._base)
 
-    def extend(self, *trains: Self, copy_data: bool = True) -> None:
+    def extend(self, *ops: S | Self, copy_data: bool = True) -> None:
         """Extend the tensor train by fusing it with another tensor train."""
-        self._base.extend(*(train._base for train in trains), copy_data=copy_data)
+        bases = [train._base if isinstance(train, TensorTrain) else train for train in ops]
+        self._base = self._base.extend(*bases, copy_data=copy_data)
+
+    def prepend(self, *ops: S | Self, copy_data: bool = True) -> None:
+        """Prepend the tensor train by fusing it with another tensor train."""
+        self._base = self._base.prepend(*(train._base for train in ops), copy_data=copy_data)
 
     def conj(self) -> Self:
         """Return the complex conjugate of the tensor train."""
@@ -273,13 +286,21 @@ Should not be instantiated directly, but rather through the `tensortrain` functi
         """Permute the dimensions of the tensor train according to the given order."""
         self._base.permute_dims(order)
 
+    def to_number(self) -> S:
+        """Convert the tensor train to a single number if it has only one element."""
+        return self._base.to_number()
+
+    def flatten(self, idxs: Sequence[int]) -> None:
+        """Flatten the specified dimensions"""
+        self._base.flatten(idxs)
+
     def __repr__(self) -> str:
         return f"TensorTrain: {self._base.shape}"
 
 
 @overload
 def tensortrain[T: ArrayLike](
-    shape: TrainShape, func: Callable[[T], T], start_idxs: T, xp: ArrayNamespace[T], /
+    shape: TrainShape, func: Callable[[T], T], start_idxs: None | T, xp: ArrayNamespace[T], /
 ) -> TensorTrain[T]: ...
 @overload
 def tensortrain[T: ArrayLike](

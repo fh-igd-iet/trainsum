@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 # CITE: https://arxiv.org/pdf/2110.04393
 # TITLE: Randomized algorithms for rounding in the Tensor-Train format
 # CODE: https://github.com/SAMSI-RandTensors/randomizedTT/blob/main/TTrandomized/TTrounding_Randomize_then_Orthogonalize.m

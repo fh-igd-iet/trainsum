@@ -1,13 +1,9 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Sequence, Generator
 from types import NoneType
 from copy import deepcopy
 
 from .digit import Digits
-from .trainshape import TrainShape
+from .trainshape import TrainShape, trainshape
 from .einsumequation import EinsumEquation
 
 
@@ -34,7 +30,7 @@ def einsum_result_shape(
         raise ValueError(
             "Inconsistent operation shape: some cores have relevant digits while others do not."
         )
-    return None
+    return trainshape(1)
 
 
 def operation_space(eq: EinsumEquation) -> Sequence[Digits]:

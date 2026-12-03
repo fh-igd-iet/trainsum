@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Any, Sequence, Callable
 from dataclasses import dataclass
 from copy import deepcopy
@@ -11,7 +7,7 @@ from .utils import inner
 from .matrixeigenvaluedecomposition import MatrixEigenvalueDecomposition
 from .eighsolver import EigHSolver
 from .backend import DType, Device, ArrayLike, namespace_of_arrays, size, shape, to_device
-
+from .implicitmatrix import ImplicitMatrix
 
 class LanczosData[T: ArrayLike]:
     device: Device
@@ -84,7 +80,10 @@ class Lanczos:
         super().__setattr__(name, value)
 
     def __call__[T: ArrayLike](
-        self, ham: Callable[[T], T], guess: T, states: Sequence[T] = [], /
+        self,
+        ham: ImplicitMatrix,
+        guess: T, /, *,
+        states: Sequence[T] = [],
     ) -> LanczosResult[T]:
         """
         Solve the eigenvalue problem for some linear map with an initial guess and a set of orthogonal states.
@@ -95,7 +94,7 @@ class Lanczos:
         if min(self.subspace, size(guess) - len(states)) < len(states):
             return LanczosResult(
                 array=guess,
-                value=inner(guess, ham(guess)),
+                value=inner(guess, ham.forward(guess)),
                 time=0.0,
                 eps=[0.0],
             )
@@ -108,9 +107,9 @@ class Lanczos:
             self._gram_schmidt(data.basis[i, :], data.basis[:i, :])
             data.basis[i, :] /= inner(data.basis[i, :], data.basis[i, :])**0.5
 
-        eps = [inner(data.eigvec, ham(data.eigvec))]
+        eps = [inner(data.eigvec, ham.forward(data.eigvec))]
         for _ in range(self.nsteps):
-            self._step(ham, data)
+            self._step(ham.forward, data)
             eps.append(data.eigval)
             if abs(eps[-1] - eps[-2]) < self.eps:
                 #print("broke", eps)
@@ -118,7 +117,7 @@ class Lanczos:
 
         return LanczosResult(
             array=data.eigvec,
-            value=inner(data.eigvec, ham(data.eigvec)),
+            value=inner(data.eigvec, ham.forward(data.eigvec)),
             time=time.time() - stamp,
             eps=eps,
         )

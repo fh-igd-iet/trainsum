@@ -1,7 +1,3 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from .backend import ArrayLike
 from .trainbase import TrainBase
 from .slice import slice_operator, slice_vector
@@ -35,10 +31,9 @@ def trainslice[T: ArrayLike](
             res_str += op_strs[-1][0]
     eq = ",".join(op_strs) + f",{inp_str}->{res_str}"
     res = einsum(eq, *ops, train)
+    if res_str == "":
+        return res.to_number()
     return res
 
 def get_num(slc: slice, dim: int) -> int:
-    start = slc.start if slc.start is not None else 0
-    stop = slc.stop if slc.stop is not None else dim
-    step = slc.step if slc.step is not None else 1
-    return (stop - start + step - 1) // step
+    return len(range(*slc.indices(dim)))

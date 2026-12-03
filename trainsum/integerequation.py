@@ -1,26 +1,12 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Sequence
 from abc import ABC, abstractmethod
 from copy import deepcopy
 from itertools import product
-import pulp as pl
 
 from .backend import ArrayNamespace, ArrayLike
 from .dimension import Dimension
 
-PulpStandardSolver = pl.PYGLPK
-PulpSolver = pl.GLPK_CMD | pl.COIN_CMD | pl.COPT_CMD | pl.SCIP_CMD | pl.CHOCO_CMD | pl.CPLEX_CMD | pl.FSCIP_CMD | pl.HiGHS_CMD | pl.MIPCL_CMD | pl.GUROBI_CMD | pl.XPRESS_CMD | pl.PYGLPK
-
 class IntegerEquation(ABC):
-
-    @property
-    def solver(self) -> PulpSolver: ...
-    @solver.setter
-    def solver(self, value: PulpSolver) -> None:...
-
     @property
     def dims(self) -> tuple[Dimension, ...]: ...
 
@@ -57,7 +43,8 @@ class IntegerEquation(ABC):
         return tuple(shape)
 
     def factorize(
-            self, *idxs: Sequence[int],
+        self,
+        *idxs: Sequence[int],
     ) -> tuple[Sequence[Sequence[int]], Sequence[IntegerEquation]]:
         if len(idxs) != self.ndim:
             raise ValueError("Number of indices must match the number of dimensions.")
@@ -65,39 +52,35 @@ class IntegerEquation(ABC):
             if isinstance(idx, tuple) and len(idx) != len(set(idx)):
                 raise ValueError("Indices in a tuple must be unique.")
 
-        facs = []
-        dim_idxs = []
-        digit_idxs = []
-        for i, idx, dim, ev in zip(range(len(idxs)), idxs, self.dims, self.evaluated):
-            if len(idx) == 0:
-                dim_idxs.append(None)
-                digit_idxs.append(None)
-                facs.append(1)
-                continue
+        selected = [
+            (dim_idx, digit_idx)
+            for dim_idx, idx in enumerate(idxs)
+            for digit_idx in idx
+        ]
+        if not selected:
+            raise ValueError("No indices provided for factorization.")
 
-            for j in idx:
-                dim_idxs.append(i)
-                digit_idxs.append(j)
-                if ev[j] is None:
-                    facs.append(dim[j].base)
-                else:
-                    facs.append(1)
-        if sum(facs) == self.ndim:
-            raise ValueError("All indices have already been factorized.")
+        choices = [
+            range(self.dims[dim_idx][digit_idx].base)
+            if self.evaluated[dim_idx][digit_idx] is None
+            else range(1)
+            for dim_idx, digit_idx in selected
+        ]
 
         pos = []
         eqs = []
-        for fac_vals in product(*[range(fac) for fac in facs]):
-            #print(fac_vals, flush=True)
+        for values in product(*choices):
             neq = deepcopy(self)
             evaled = list(list(ev) for ev in neq.evaluated)
-            for dim_idx, digit_idx, val in zip(dim_idxs, digit_idxs, fac_vals):
-                if dim_idx is not None:
-                    evaled[dim_idx][digit_idx] = val
+            position = []
+            for (dim_idx, digit_idx), value in zip(selected, values):
+                fixed = self.evaluated[dim_idx][digit_idx]
+                position.append(value if fixed is None else fixed)
+                if fixed is None:
+                    evaled[dim_idx][digit_idx] = value
             neq.evaluated = tuple(tuple(ev) for ev in evaled)
 
-            p = [val for fac, val in zip(facs, fac_vals) if fac > 1]
             if neq.has_solution():
                 eqs.append(neq)
-                pos.append(p)
+                pos.append(position)
         return pos, eqs

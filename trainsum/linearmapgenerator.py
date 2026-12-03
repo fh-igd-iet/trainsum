@@ -1,9 +1,7 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
-from typing import Callable, Generator
+from typing import Generator
 from copy import deepcopy
+
+from trainsum.implicitmatrix import ImplicitMatrix
 
 from .backend import ArrayLike
 from .localrange import LocalRange
@@ -34,7 +32,7 @@ class LinearMapGenerator[T: ArrayLike]:
     _ref_shape: TrainShape
     _exprs: dict[
         tuple[LocalRange, GeneratorCallableType],
-        tuple[LocalContraction, ArrayContractor],
+        tuple[LocalContraction, ArrayContractor, ArrayContractor],
     ]
 
     def __init__(
@@ -62,7 +60,7 @@ class LinearMapGenerator[T: ArrayLike]:
 
     def __call__(
         self, *ops: TrainBase[T], expr: bool = False
-    ) -> Generator[Callable[[T], T], tuple[LocalRange, GeneratorCallableType]]:
+    ) -> Generator[ImplicitMatrix[T], tuple[LocalRange, GeneratorCallableType]]:
         gen = self._gen(*ops, calc_expr=expr)
         next(gen)  # warm up
         return gen
@@ -92,31 +90,35 @@ class LinearMapGenerator[T: ArrayLike]:
 
     def _gen(
         self, *ops: TrainBase[T], calc_expr: bool = False
-    ) -> Generator[Callable[[T], T], tuple[LocalRange, GeneratorCallableType]]:
+    ) -> Generator[ImplicitMatrix[T], tuple[LocalRange, GeneratorCallableType]]:
         ops_ = list(ops)
-        guess = ops_.pop(self._target)
-        ops_ = [guess, *ops_, guess]
+        guess = ops_.pop(self._target+1)
+        ops_ = [*ops_, guess]
+
         shapes = get_shapes(*ops_)
         if self._inp is None:
             self._inp = ContractorInput(*shapes)
         self._inp.check_operands(*ops_)
 
         env_gen = self._env(*ops_)
-        func = lambda x: x
+        func = ImplicitMatrix[T]()
         try:
             while True:
                 lrange, mtype = yield func
                 if calc_expr or (lrange, mtype) not in self._exprs:
                     self._expression(lrange, mtype, *shapes)
                 env_data = env_gen.send(lrange)
-                tcontr, expr = self._exprs[lrange, mtype]
+                tcontr, forward_expr, adjoint_expr = self._exprs[lrange, mtype]
                 tns = tcontr.get_data(*ops_, idx_map=self._inp.idx_map)
                 if mtype == GeneratorCallableType.FULL:
-                    func = lambda x: expr(env_data.left, *tns, x, env_data.right)
+                    func.forward = lambda x: forward_expr(env_data.left, *tns, x, env_data.right)
+                    func.adjoint = lambda x: adjoint_expr(env_data.left, *tns, x, env_data.right)
                 elif mtype == GeneratorCallableType.LEFT:
-                    func = lambda x: expr(env_data.left, *tns, x)
+                    func.forward = lambda x: forward_expr(env_data.left, *tns, x)
+                    func.adjoint = lambda x: adjoint_expr(env_data.left, *tns, x)
                 else:  # mtype == GeneratorCallableType.RIGHT:
-                    func = lambda x: expr(*tns, x, env_data.right)
+                    func.forward = lambda x: forward_expr(*tns, x, env_data.right)
+                    func.adjoint = lambda x: adjoint_expr(*tns, x, env_data.right)
         finally:
             env_gen.close()
 
@@ -158,33 +160,64 @@ class LinearMapGenerator[T: ArrayLike]:
         if mtype == GeneratorCallableType.FULL:
             res_str.left = left[0]
             res_str.right = right[0]
-            eq = (
-                f"{left},"
-                + ",".join(str(op) for op in tcontr.operands)
-                + f",{inp_str},{right}->{res_str}"
-            )
-            tns = [left_shape, *tns, inp_shape, right_shape]
+            forward_ops = [
+                *((((str(left), left_shape),) if str(left) else ())),
+                *zip((str(op) for op in tcontr.operands), tns),
+                (str(inp_str), inp_shape),
+                *((((str(right), right_shape),) if str(right) else ())),
+            ]
+            forward_eq = ",".join(op for op, _ in forward_ops) + f"->{res_str}"
+            forward_tns = [shape for _, shape in forward_ops]
+            res_shape = [smap[char] for char in str(res_str)]
+            adjoint_ops = [
+                *((((str(left), left_shape),) if str(left) else ())),
+                *zip((str(op) for op in tcontr.operands), tns),
+                (str(res_str), res_shape),
+                *((((str(right), right_shape),) if str(right) else ())),
+            ]
+            adjoint_eq = ",".join(op for op, _ in adjoint_ops) + f"->{inp_str}"
+            adjoint_tns = [shape for _, shape in adjoint_ops]
         elif mtype == GeneratorCallableType.LEFT:
             res_str.left = left[0]
             res_str.right = right[1:]
-            eq = (
-                f"{left},"
-                + ",".join(str(op) for op in tcontr.operands)
-                + f",{inp_str}->{res_str}"
-            )
-            tns = [left_shape, *tns, inp_shape]
+            forward_ops = [
+                *((((str(left), left_shape),) if str(left) else ())),
+                *zip((str(op) for op in tcontr.operands), tns),
+                (str(inp_str), inp_shape),
+            ]
+            forward_eq = ",".join(op for op, _ in forward_ops) + f"->{res_str}"
+            forward_tns = [shape for _, shape in forward_ops]
+            res_shape = [smap[char] for char in str(res_str)]
+            adjoint_ops = [
+                *((((str(left), left_shape),) if str(left) else ())),
+                *zip((str(op) for op in tcontr.operands), tns),
+                (str(res_str), res_shape),
+            ]
+            adjoint_eq = ",".join(op for op, _ in adjoint_ops) + f"->{inp_str}"
+            adjoint_tns = [shape for _, shape in adjoint_ops]
         else:  # mtype == GeneratorCallableType.RIGHT
             res_str.left = left[1:]
             res_str.right = right[0]
-            eq = (
-                f",".join(str(op) for op in tcontr.operands)
-                + f",{inp_str},{right}->{res_str}"
-            )
-            tns = [*tns, inp_shape, right_shape]
+            forward_ops = [
+                *zip((str(op) for op in tcontr.operands), tns),
+                (str(inp_str), inp_shape),
+                *((((str(right), right_shape),) if str(right) else ())),
+            ]
+            forward_eq = ",".join(op for op, _ in forward_ops) + f"->{res_str}"
+            forward_tns = [shape for _, shape in forward_ops]
+            res_shape = [smap[char] for char in str(res_str)]
+            adjoint_ops = [
+                *zip((str(op) for op in tcontr.operands), tns),
+                (str(res_str), res_shape),
+                *((((str(right), right_shape),) if str(right) else ())),
+            ]
+            adjoint_eq = ",".join(op for op, _ in adjoint_ops) + f"->{inp_str}"
+            adjoint_tns = [shape for _, shape in adjoint_ops]
 
         # tcontr.set_result(res_str)
-        expr = ArrayContractor(eq, *tns, optimizer=self.optimizer)
-        self._exprs[lrange, mtype] = tcontr, expr
+        forward_expr = ArrayContractor(forward_eq, *forward_tns, optimizer=self.optimizer)
+        adjoint_expr = ArrayContractor(adjoint_eq, *adjoint_tns, optimizer=self.optimizer)
+        self._exprs[lrange, mtype] = tcontr, forward_expr, adjoint_expr
 
     def _transform_range(self, lrange: LocalRange) -> LocalRange:
         lbegin, lend = self._lcmap[lrange.begin], self._lcmap[lrange.end - 1] + 1

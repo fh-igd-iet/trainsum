@@ -1,11 +1,8 @@
-# Copyright© 2025-2026 Gesellschaft zur Förderung der angewandten Forschung e.V.
-# acting on behalf of its Fraunhofer Institut für Graphische Datenverarbeitung.
-# Licensed under the EUPL. See LICENSE.txt.
-
 from typing import Generator, Literal, Sequence
 from types import NoneType
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import prod
+import random as _random
 
 from .localrange import LocalRange
 from .trainshape import TrainShape
@@ -20,10 +17,25 @@ class SweepingStrategy:
     min_size: NoneType | int = None
     #: Number of cores that are contracted together to create a super-core.
     ncores: int = 2
-    #: Mode defines the overlap of the consecutive super-cores. In "connected" mode, the super-cores overlap by one core, while in "interleaved" mode, they overlap by ncores-1.
-    mode: Literal["connected", "interleaved"] = "connected"
+    #: Mode defines the overlap of the consecutive super-cores.
+    #: - "connected": consecutive super-cores overlap by one core.
+    #: - "interleaved": consecutive super-cores overlap by ncores-1.
+    #: - "random": random super-cores of ncores length are produced.
+    #: - "switch": same super-cores as "connected", but split into the even (::2)
+    #:   and odd (1::2) group; the order is group1, group2, group1 reversed, group2 reversed.
+    mode: Literal["connected", "interleaved", "random", "switch"] = "connected"
     #: Number of sweeps to perform. If None, the strategy will sweep indefinitely.
     nsweeps: int = 1
+    #: Seed for the "random" mode. If None, the global RNG state is used.
+    seed: NoneType | int = None
+    #: Number of local ranges per sweep in "random" mode. If None, it matches the
+    #: number of local ranges of a full "connected" sweep.
+    nrandom: NoneType | int = None
+
+    _rng: _random.Random = field(init=False, repr=False, default=None)
+
+    def __post_init__(self) -> None:
+        self._rng = _random.Random(self.seed)
 
     def __call__(self, shape: TrainShape) -> Generator[tuple[int, LocalRange]]:
         """Generator that yields the local ranges for each sweep."""
@@ -32,6 +44,12 @@ class SweepingStrategy:
         while True:
             if self.ncores >= len(shape):
                 yield nsweeps, LocalRange(begin=0, end=len(shape))
+            elif self.mode == "random":
+                for lrange in self._random_ranges(shape):
+                    yield nsweeps, lrange
+            elif self.mode == "switch":
+                for lrange in self._switch_ranges(shape):
+                    yield nsweeps, lrange
             else:
                 if begin != 0:
                     begin = 0
@@ -63,6 +81,13 @@ class SweepingStrategy:
         if self.ncores >= len(shape):
             return [LocalRange(begin=0, end=len(shape))]
 
+        if self.mode == "random":
+            return list(self._random_ranges(shape))
+
+        if self.mode == "switch":
+            first, second = self._switch_groups(shape)
+            return list(first) + list(second)
+
         sweep = list(self._sweep_to_right(shape, 0))
         if sweep[-1].end != len(shape):
             sweep.append(LocalRange(begin=len(shape) - self.ncores, end=len(shape)))
@@ -73,10 +98,56 @@ class SweepingStrategy:
         if self.ncores >= len(shape):
             return [LocalRange(begin=0, end=len(shape))]
 
+        if self.mode == "random":
+            return list(self._random_ranges(shape))
+
+        if self.mode == "switch":
+            first, second = self._switch_groups(shape)
+            return list(reversed(first)) + list(reversed(second))
+
         sweep = list(self._sweep_to_left(shape, len(shape)))
         if sweep[-1].begin != 0:
             sweep.append(LocalRange(begin=0, end=self.ncores))
         return sweep
+
+    def _connected_ranges(self, shape: TrainShape) -> list[LocalRange]:
+        """All 'connected' local ranges from left to right, covering the whole train."""
+        sweep = []
+        idx = 0
+        while idx + self.ncores <= len(shape):
+            end = idx + self.ncores
+            if self.min_size is not None:
+                while (
+                    end < len(shape) and self._get_size(shape, idx, end) < self.min_size
+                ):
+                    end += 1
+            sweep.append(LocalRange(begin=idx, end=end))
+            idx = max(idx + 1, end - 1)
+        if sweep and sweep[-1].end != len(shape):
+            sweep.append(LocalRange(begin=len(shape) - self.ncores, end=len(shape)))
+        return sweep
+
+    def _switch_groups(
+        self, shape: TrainShape
+    ) -> tuple[list[LocalRange], list[LocalRange]]:
+        ranges = self._connected_ranges(shape)
+        return ranges[::2], ranges[1::2]
+
+    def _switch_ranges(self, shape: TrainShape) -> Generator[LocalRange]:
+        first, second = self._switch_groups(shape)
+        yield from first
+        yield from second
+        yield from reversed(first)
+        yield from reversed(second)
+
+    def _random_ranges(self, shape: TrainShape) -> Generator[LocalRange]:
+        n = self.nrandom
+        if n is None:
+            n = 2 * max(1, len(self._connected_ranges(shape)))
+        high = len(shape) - self.ncores
+        for _ in range(n):
+            begin = self._rng.randint(0, high)
+            yield LocalRange(begin=begin, end=begin + self.ncores)
 
     def _sweep_to_right(self, shape: TrainShape, idx: int) -> Generator[LocalRange]:
         if self.min_size is not None and prod(dim.size() for dim in shape.dims) < 0:
