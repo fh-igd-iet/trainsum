@@ -1,0 +1,7 @@
+{
+  "PyodideLockAddon": {
+    "enabled": true,
+    "specs": ["opt_einsum", "array_api_compat", "threadpoolctl"],
+    "wheels": ["wheels/"]
+  }
+}

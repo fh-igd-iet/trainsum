@@ -16,6 +16,7 @@ Installation
 You can install trainsum using pip:
 
 :code:`pip install trainsum`
+:code:`pip install trainsum[pulp]` (if you want to use the optional linear programming solver)
 
 The dependencies are:
 
@@ -23,7 +24,7 @@ The dependencies are:
 - array_api_compat
 - opt_einsum
 - h5py
-- pulp[glpk]
+- scipy
 
 Documentation
 -------------
