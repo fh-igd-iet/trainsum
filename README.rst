@@ -13,18 +13,25 @@ The main features are:
 
 Installation
 ------------
-You can install trainsum using pip:
+trainsum requires Python 3.14 or newer. Install the package and its required
+dependencies with pip:
 
-:code:`pip install trainsum`
-:code:`pip install trainsum[pulp]` (if you want to use the optional linear programming solver)
+.. code-block:: console
 
-The dependencies are:
+   python -m pip install trainsum
 
-- numpy
-- array_api_compat
-- opt_einsum
-- h5py
-- scipy
+For the optional PuLP-based linear programming integration, install the
+``pulp`` extra:
+
+.. code-block:: console
+
+   python -m pip install 'trainsum[pulp]'
+
+The optional PyTorch and CuPy backends are not installed with the base package;
+install the appropriate backend separately if you plan to use it.
+
+You can try selected examples in your browser using
+`JupyterLite <https://fh-igd-iet.github.io/trainsum/>`_.
 
 Documentation
 -------------
