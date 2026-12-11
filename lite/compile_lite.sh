@@ -11,9 +11,8 @@ rm -rf "$lite_dir/.cache"
 rm -rf "$lite_dir/.jupyterlite.doit.db"
 
 
-cp "$lite_dir/getting_started.ipynb" "$lite_dir/content/getting_started.ipynb"
-
 mkdir -p "$lite_dir/content/examples"
+cp "$repo_dir/examples/getting_started.ipynb" "$lite_dir/content/getting_started.ipynb"
 cp "$repo_dir/examples/heat_equation.ipynb" "$lite_dir/content/examples/heat_equation.ipynb"
 cp "$repo_dir/examples/convolution.ipynb" "$lite_dir/content/examples/convolution.ipynb"
 cp "$repo_dir/examples/hydrogen_atom.ipynb" "$lite_dir/content/examples/hydrogen_atom.ipynb"
