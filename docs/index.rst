@@ -13,6 +13,8 @@ The main features are:
     - tensorized **solver** for eigenvalue equations and linear equation systems
     - **slicing** and **indexing** operations with tensor trains
 
+**trainsum** is available on GitHub at https://github.com/fh-igd-iet/trainsum and can be directly used in the browser using JupyterLite at https://fh-igd-iet.github.io/trainsum.
+
 Citing
 ------
 

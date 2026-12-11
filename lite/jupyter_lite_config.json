@@ -2,6 +2,7 @@
   "PyodideLockAddon": {
     "enabled": true,
     "specs": ["opt_einsum", "array_api_compat", "threadpoolctl"],
+    "prefetch_extra": ["trainsum"],
     "wheels": ["wheels/"]
   }
 }

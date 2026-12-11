@@ -1,6 +1,6 @@
 FROM archlinux:latest
 
-RUN pacman -Syu --noconfirm python python-pip shadow \
+RUN pacman -Syu --noconfirm python python-pip shadow highs \
     && pacman -Scc --noconfirm
 
 RUN useradd --create-home --uid 1000 --user-group --shell /bin/bash app
@@ -11,7 +11,9 @@ RUN python -m venv /home/app/.pyenv
 ENV PATH="/home/app/.pyenv/bin:${PATH}"
 
 RUN python -m pip install --no-cache-dir numpy scipy h5py pulp highspy \
-        threadpoolctl array_api_compat jupyterlite-pyodide-kernel[lock] jupyter-server\
+        threadpoolctl array_api_compat \
+        "jupyterlite==0.8.7" "jupyterlite-pyodide-kernel[lock]==0.8.7" \
+        jupyter-server "jupyter-ai-lite==0.22.0" \
     && python -m pip install --no-cache-dir \
         --extra-index-url https://download.pytorch.org/whl/cpu \
         "torch==2.9.1+cpu"

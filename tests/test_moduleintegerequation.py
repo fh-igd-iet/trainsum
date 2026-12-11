@@ -62,6 +62,51 @@ class TestModuloIntegerEquation(unittest.TestCase):
         eq.evaluated = ((None, 0),)
         self.assertTrue(eq.has_solution())
 
+    def test_dp_residue_bitset_with_and_without_offset(self):
+        dim = Dimension([2, 4])
+        evaluated = (None, 1)
+        residues = ModuloIntegerEquation._dp_residues(dim, 5, evaluated)
+        offset_residues = ModuloIntegerEquation._dp_residues(
+            dim, 5, evaluated, offset=3
+        )
+        self.assertEqual(
+            {i for i in range(5) if residues & (1 << i)},
+            {0, 4},
+        )
+        self.assertEqual(
+            {i for i in range(5) if offset_residues & (1 << i)},
+            {2, 3},
+        )
+
+    def test_dp_equality_matches_enumeration_with_distinct_offsets(self):
+        dim = Dimension([3, 2])
+        pattern = (None, 0)
+        for first_value, second_value, first_rhs, second_rhs in product(
+            range(2), range(2), range(3), range(3)
+        ):
+            first = ModuloIntegerEquation(
+                (dim,), (3,), first_rhs, ScipySolver(), method="dp"
+            )
+            second = ModuloIntegerEquation(
+                (dim,), (3,), second_rhs, ScipySolver(), method="dp"
+            )
+            first.evaluated = ((pattern[0], first_value),)
+            second.evaluated = ((pattern[0], second_value),)
+            expected = all(
+                (
+                    (dim[0].factor * free_value + dim[1].factor * first_value)
+                    % 3
+                    == first_rhs
+                )
+                == (
+                    (dim[0].factor * free_value + dim[1].factor * second_value)
+                    % 3
+                    == second_rhs
+                )
+                for free_value in range(dim[0].base)
+            )
+            self.assertEqual(first._dp_equal(second), expected)
+
     def test_moduli_must_be_positive(self):
         with self.assertRaisesRegex(ValueError, "positive"):
             ModuloIntegerEquation((Dimension([2]),), (0,), rhs=0, solver=ScipySolver())
@@ -103,15 +148,17 @@ class TestModuloIntegerEquation(unittest.TestCase):
 
     def test_ilp_equality_checks_all_counterexample_cases_independently(self):
         dim = Dimension([2, 3])
-        first = ModuloIntegerEquation((dim,), (3,), rhs=0, solver=ScipySolver(), method="ilp")
-        first.evaluated = ((None, 0),)
-        same = ModuloIntegerEquation((dim,), (3,), rhs=0, solver=ScipySolver(), method="ilp")
-        same.evaluated = ((None, 0),)
-        different = ModuloIntegerEquation((dim,), (3,), rhs=1, solver=ScipySolver(), method="ilp")
-        different.evaluated = ((None, 0),)
-
-        self.assertTrue(first._ilp_equal(same))
-        self.assertFalse(first._ilp_equal(different))
+        solver = ScipySolver(time_limit=None)
+        # Both residue sums are always 1; each target pair isolates one case.
+        cases = ((1, 2), (1, 0), (2, 1), (0, 1))
+        for case_number, (first_rhs, second_rhs) in enumerate(cases, start=1):
+            with self.subTest(first_rhs=first_rhs, second_rhs=second_rhs):
+                first = ModuloIntegerEquation((dim,), (3,), first_rhs, solver, "ilp")
+                second = ModuloIntegerEquation((dim,), (3,), second_rhs, solver, "ilp")
+                first.evaluated = second.evaluated = ((None, 1),)
+                with patch("trainsum.moduleintegerequation.solve_milp", wraps=solve_milp) as solve:
+                    self.assertFalse(first._ilp_equal(second))
+                    self.assertEqual(solve.call_count, case_number)
 
     def test_ilp_equality_proves_equivalent_offset_equations(self):
         dim = Dimension([3, 2])
@@ -128,7 +175,10 @@ class TestModuloIntegerEquation(unittest.TestCase):
         first.evaluated = ((0, None),)
         second = ModuloIntegerEquation((dim,), (3,), rhs=1, solver=ScipySolver(), method="ilp")
         second.evaluated = ((1, None),)
-        with patch("trainsum.moduleintegerequation.solve_milp", return_value=MilpStatus.UNKNOWN):
+        with patch(
+            "trainsum.moduleintegerequation.solve_milp",
+            side_effect=(MilpStatus.INFEASIBLE, MilpStatus.UNKNOWN),
+        ):
             self.assertFalse(first._ilp_equal(second))
 
     def test_ilp_feasibility_keeps_slice_when_solver_times_out(self):

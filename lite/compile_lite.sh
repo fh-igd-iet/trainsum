@@ -10,6 +10,9 @@ rm -rf "$lite_dir/_output"
 rm -rf "$lite_dir/.cache"
 rm -rf "$lite_dir/.jupyterlite.doit.db"
 
+
+cp "$lite_dir/getting_started.ipynb" "$lite_dir/content/getting_started.ipynb"
+
 mkdir -p "$lite_dir/content/examples"
 cp "$repo_dir/examples/heat_equation.ipynb" "$lite_dir/content/examples/heat_equation.ipynb"
 cp "$repo_dir/examples/convolution.ipynb" "$lite_dir/content/examples/convolution.ipynb"
@@ -17,10 +20,18 @@ cp "$repo_dir/examples/hydrogen_atom.ipynb" "$lite_dir/content/examples/hydrogen
 cp "$repo_dir/examples/inverse.ipynb" "$lite_dir/content/examples/inverse.ipynb"
 cp "$repo_dir/examples/min_max.ipynb" "$lite_dir/content/examples/min_max.ipynb"
 cp "$repo_dir/examples/picture_compression.ipynb" "$lite_dir/content/examples/picture_compression.ipynb"
-cp "$repo_dir/examples/quantum_fourier_transform.ipynb" "$lite_dir/content/examples/quantum_fourier_transform.ipynb"
 cp "$repo_dir/examples/findus_catus.jpg" "$lite_dir/content/examples/findus_catus.jpg"
+cp "$repo_dir/examples/quantum_fourier_transform.ipynb" "$lite_dir/content/examples/quantum_fourier_transform.ipynb"
 
-#cp "$repo_dir/examples/binary_" "$lite_dir/content/examples/findus_catus.jpg"
+mkdir -p "$lite_dir/content/binary_tensors"
+cp "$repo_dir/binary_tensors/convolution.ipynb" "$lite_dir/content/binary_tensors/convolution.ipynb"
+cp "$repo_dir/binary_tensors/comparison.ipynb" "$lite_dir/content/binary_tensors/comparison.ipynb"
+cp "$repo_dir/binary_tensors/linear_functions.ipynb" "$lite_dir/content/binary_tensors/linear_functions.ipynb"
+cp "$repo_dir/binary_tensors/modulo_functions.ipynb" "$lite_dir/content/binary_tensors/modulo_functions.ipynb"
+cp "$repo_dir/binary_tensors/range_functions.ipynb" "$lite_dir/content/binary_tensors/range_functions.ipynb"
+cp "$repo_dir/binary_tensors/reordering.ipynb" "$lite_dir/content/binary_tensors/reordering.ipynb"
+cp "$repo_dir/binary_tensors/slicing.ipynb" "$lite_dir/content/binary_tensors/slicing.ipynb"
+cp "$repo_dir/binary_tensors/wavelet.ipynb" "$lite_dir/content/binary_tensors/wavelet.ipynb"
 
 python -m pip wheel --no-deps --wheel-dir "$lite_dir/wheels" "$repo_dir"
 rm -rf "$repo_dir/build"

@@ -1,3 +1,4 @@
+from math import prod
 from typing import Sequence, Literal
 from itertools import product
 
@@ -180,9 +181,9 @@ class ModuloIntegerEquation(IntegerEquation):
             return
         elif flag is None and self._method == "contiguous":
             raise ValueError("Continuous method cannot be used with non-contiguous evaluated values.")
-        elif self._method == "dp" or self._method == "auto":
+        elif self._method == "dp" or (self._method == "auto" and prod(self._mods) < 2**20):
             self._solvable = self._dp_solution()
-        elif self._method == "ilp":
+        else:
             self._solvable = self._ilp_solution()
 
     def _continuous_equal(self, other: "ModuloIntegerEquation") -> None | bool:
@@ -252,19 +253,15 @@ class ModuloIntegerEquation(IntegerEquation):
             first_offsets,
             second_offsets,
         ):
-            residues = {0}
-            for digit, value in zip(dim, evaluated):
-                if value is None:
-                    residues = {
-                        (r + digit.factor * x) % mod
-                        for r in residues
-                        for x in range(digit.base)
-                    }
-
-            pairs = {
-                ((r + first_off) % mod, (r + second_off) % mod)
-                for r in residues
-            }
+            residue_mask = self._dp_residues(dim, mod, evaluated)
+            pairs = set()
+            while residue_mask:
+                bit = residue_mask & -residue_mask
+                residue = bit.bit_length() - 1
+                pairs.add(
+                    ((residue + first_off) % mod, (residue + second_off) % mod)
+                )
+                residue_mask ^= bit
             reachable = {
                 (
                     min(a + x, self._rhs + 1),
@@ -350,31 +347,20 @@ class ModuloIntegerEquation(IntegerEquation):
 
         first_sum = sum(first_terms, LinearExpression())
         second_sum = sum(second_terms, LinearExpression())
-        max_sum = sum(mod - 1 for mod in self._mods)
-        big_m = max_sum + 1
-        indicators = []
-
-        for label, residue_sum, rhs in (
-            ("first", first_sum, self._rhs),
-            ("second", second_sum, other._rhs),
-        ):
-            indicator = problem.add_variable(f"indicator_{label}", high=1)
-            below = problem.add_variable(f"below_{label}", high=1)
-            indicators.append(indicator)
-
-            problem.add_constraint(residue_sum - rhs <= big_m * (1 - indicator))
-            problem.add_constraint(rhs - residue_sum <= big_m * (1 - indicator))
-            problem.add_constraint(
-                residue_sum
-                <= rhs - 1 + big_m * (1 - below) + big_m * indicator
-            )
-            problem.add_constraint(
-                residue_sum
-                >= rhs + 1 - big_m * below - big_m * indicator
-            )
-
-        problem.add_constraint(indicators[0] + indicators[1] == 1)
-        return solve_milp(problem, self._solver) == MilpStatus.INFEASIBLE
+        cases = (
+            (first_sum == self._rhs, second_sum <= other._rhs - 1),
+            (first_sum == self._rhs, second_sum >= other._rhs + 1),
+            (first_sum <= self._rhs - 1, second_sum == other._rhs),
+            (first_sum >= self._rhs + 1, second_sum == other._rhs),
+        )
+        for case in cases:
+            counterexample = MilpModel()
+            counterexample.variables.extend(problem.variables)
+            counterexample.constraints.extend(problem.constraints)
+            counterexample.constraints.extend(case)
+            if solve_milp(counterexample, self._solver) != MilpStatus.INFEASIBLE:
+                return False
+        return True
 
 
     def _continuous_solvable(self) -> None | bool:
@@ -470,6 +456,41 @@ class ModuloIntegerEquation(IntegerEquation):
 
         return solve_milp(prob, self._solver) != MilpStatus.INFEASIBLE
 
+    @staticmethod
+    def _dp_residues(
+        dim: Dimension,
+        mod: int,
+        evaluated: Sequence[None | int],
+        offset: int | None = None,
+    ) -> int:
+        """Return a bitset of attainable residues, optionally including an offset."""
+        full_mask = (1 << mod) - 1
+        residues = 1
+        for digit, value in zip(dim, evaluated):
+            if value is not None:
+                continue
+            weight = digit.factor % mod
+            count = digit.base - 1
+            chunk = 1
+            while count:
+                take = min(chunk, count)
+                shift = (take * weight) % mod
+                if shift:
+                    rotated = (
+                        (residues << shift) | (residues >> (mod - shift))
+                    ) & full_mask
+                    residues |= rotated
+                count -= take
+                chunk *= 2
+
+        if offset is not None:
+            shift = offset % mod
+            if shift:
+                residues = (
+                    (residues << shift) | (residues >> (mod - shift))
+                ) & full_mask
+        return residues
+
     def _dp_solution(self) -> bool:
         max_sum = sum(mod - 1 for mod in self._mods)
         if self._rhs < 0 or self._rhs > max_sum:
@@ -479,30 +500,7 @@ class ModuloIntegerEquation(IntegerEquation):
         for dim, mod, evaled, offset in zip(
             self.dims, self._mods, self.evaluated, self._offsets
         ):
-            full_mask = (1 << mod) - 1
-            residues = 1
-            for digit, value in zip(dim, evaled):
-                if value is not None:
-                    continue
-                weight = digit.factor % mod
-                count = digit.base - 1
-                chunk = 1
-                while count:
-                    take = min(chunk, count)
-                    shift = (take * weight) % mod
-                    if shift:
-                        rotated = (
-                            (residues << shift) | (residues >> (mod - shift))
-                        ) & full_mask
-                        residues |= rotated
-                    count -= take
-                    chunk *= 2
-            shift = offset % mod
-            if shift:
-                residues = (
-                    (residues << shift) | (residues >> (mod - shift))
-                ) & full_mask
-            residue_sets.append(residues)
+            residue_sets.append(self._dp_residues(dim, mod, evaled, offset))
 
         reach = 1
         reach_mask = (1 << (self._rhs + 1)) - 1
